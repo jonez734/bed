@@ -148,9 +148,14 @@ def signin_form(*, title: str = "login"):
     return _default_form(title)
 
 
-def authenticate(*, directory: str, title: str = "login", header: Optional[str] = None, fd: int = 0,
-                 store_token: bool = True, moniker: str = "", debug: bool = False, **kwargs) -> tuple[str, str]:
-    """Prompt, log in, and (when ``store_token``) store the token. Returns ``(moniker, token)``; token is "" on refusal.
+def authenticate_status(*, directory: str, title: str = "login", header: Optional[str] = None, fd: int = 0,
+                        store_token: bool = True, moniker: str = "", debug: bool = False,
+                        **kwargs) -> tuple[str, str, str]:
+    """Prompt, log in, and (when ``store_token``) store the token. Returns ``(status, token, moniker)``.
+
+    ``status`` is ``"ok"`` on success, or the refusal code bed returned (for example ``bad_credentials``). The token is
+    "" on refusal. A daemon that cannot be reached raises ``BedUnavailable``; it is not turned into a status.
+    ``authenticate`` keeps the older ``(moniker, token)`` shape for callers that do not need the reason.
 
     ``debug=True`` echoes the bed URL, the terminal report, the local time (UTC in parentheses) and the bed ping result,
     all at level "debug". ``**kwargs`` is accepted so the configured callable (``auth.authenticate``) keeps matching the
@@ -167,10 +172,22 @@ def authenticate(*, directory: str, title: str = "login", header: Optional[str] 
         moniker, prompt(title=title, header=header)[1])
     status, token, logged_in = _login(name, password)
     if status != ErrorCode.OK.value or not token:
-        return logged_in, ""
+        return (status if status != ErrorCode.OK.value else "invalid_credentials"), "", logged_in
     if store_token:
         path = token_name.token_file_path(directory, logged_in, fd=fd)
         store.store_token(path, token)
+    return ErrorCode.OK.value, token, logged_in
+
+
+def authenticate(*, directory: str, title: str = "login", header: Optional[str] = None, fd: int = 0,
+                 store_token: bool = True, moniker: str = "", debug: bool = False, **kwargs) -> tuple[str, str]:
+    """Prompt, log in, and (when ``store_token``) store the token. Returns ``(moniker, token)``; token is "" on refusal.
+
+    The same login as :func:`authenticate_status`, for callers that do not need the refusal reason.
+    """
+    _status, token, logged_in = authenticate_status(
+        directory=directory, title=title, header=header, fd=fd, store_token=store_token,
+        moniker=moniker, debug=debug, **kwargs)
     return logged_in, token
 
 
