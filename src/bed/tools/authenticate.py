@@ -176,7 +176,53 @@ def authenticate_status(*, directory: str, title: str = "login", header: Optiona
     if store_token:
         path = token_name.token_file_path(directory, logged_in, fd=fd)
         store.store_token(path, token)
+        _write_session_pointer(directory, logged_in, fd=fd)
     return ErrorCode.OK.value, token, logged_in
+
+
+def _session_pointer_path(directory: str, *, fd: int = 0) -> str:
+    """The terminal's session pointer: the moniker of the last good login at this terminal.
+
+    Named by the terminal alone (session-<tty>.json), so a fresh run can find it before it knows the moniker. Without a
+    tty the process id is used, which means a new process has no pointer; the caller then prompts as before.
+    """
+    tty = token_name._tty_name(fd) or f"notty-{os.getpid()}"
+    return os.path.join(directory, f"session-{tty}.json")
+
+
+def _write_session_pointer(directory: str, moniker: str, *, fd: int = 0) -> None:
+    """Record ``moniker`` as this terminal's session. Holds no secret: the token stays in its own 0600 file."""
+    import json
+
+    path = _session_pointer_path(directory, fd=fd)
+    store.store_token(path, json.dumps({"moniker": moniker}))
+
+
+def stored_session_token(*, directory: str, fd: int = 0) -> Optional[tuple[str, str]]:
+    """The (moniker, token) stored for this terminal's last good login, or None.
+
+    None when there is no pointer, the pointer is unreadable, or the token file it names is gone. The token is not
+    checked here: the caller asks bed whether it is still valid.
+    """
+    import json
+
+    path = _session_pointer_path(directory, fd=fd)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            moniker = str(json.load(f).get("moniker") or "")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not moniker:
+        return None
+    token_path = token_name.token_file_path(directory, moniker, fd=fd)
+    try:
+        with open(token_path, "r", encoding="utf-8") as f:
+            token = f.read().strip()
+    except OSError:
+        return None
+    if not token:
+        return None
+    return moniker, token
 
 
 def authenticate(*, directory: str, title: str = "login", header: Optional[str] = None, fd: int = 0,

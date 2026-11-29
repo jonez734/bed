@@ -16,7 +16,10 @@ class TestAuthenticate(unittest.TestCase):
              patch.object(auth_mod, "_login", return_value=("ok", "tok-1", "jam")):
             moniker, token = auth_mod.authenticate(directory=d, title="zoid6 auth", fd=0)
             self.assertEqual((moniker, token), ("jam", "tok-1"))
-            self.assertEqual(len(os.listdir(d)), 1)
+            # One token file, plus the terminal's session pointer (which holds the moniker, not the token).
+            names = sorted(os.listdir(d))
+            self.assertEqual(len(names), 2)
+            self.assertTrue(any(n.startswith("session-") for n in names))
 
     def test_a_refused_login_stores_nothing_and_returns_no_token(self):
         with tempfile.TemporaryDirectory() as d, \
