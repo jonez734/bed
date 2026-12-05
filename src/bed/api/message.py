@@ -14,7 +14,8 @@
 #             {"type": "message_list_pending_result", "moniker": ..., "messages": [...]}
 #   Push:     {"type": "message", "channel": "engine_message_recipient",
 #              "message_id": N, "recipient_id": N, "status": ...,
-#              "urgency": "...", "datestamp": "..."}
+#              "urgency": "...", "datestamp": "...",
+#              "reply_required": bool, "reply_options": [{"key", "label", "aliases"}]}
 #
 # Authentication / authorization:
 #   Every handler delegates its per-op policy decision to
@@ -119,6 +120,7 @@ _TYPE_TO_OP: Dict[str, str] = {
     "message_unsubscribe": "unsubscribe",
     "message_list_pending": "list_pending",
     "message_send": "send",
+    "message_reply": "reply",
 }
 
 
@@ -654,6 +656,9 @@ class MessageService(BaseService):
             "status": data.get("status"),
             "urgency": data.get("urgency"),
             "datestamp": data.get("datestamp"),
+            # A reply-required message carries its options, so a terminal can show the choices.
+            "reply_required": bool(data.get("reply_required", False)),
+            "reply_options": data.get("reply_options") or [],
             "request_id": f"server:msg:{self._seq}",
         }
         for ws in targets:
@@ -901,6 +906,74 @@ class MessageService(BaseService):
         }
 
 
+    async def _handle_reply(
+        self, websocket: Any, message: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Reply to a message as the authenticated member (bbsengine6.message.reply_to).
+
+        The replier is the session member, never a name taken from the wire. ``message_id`` and ``text`` are the
+        reply target and the reply body; the text is sent as typed so free-text replies reach the handler.
+        """
+        state, err = self._check_access(websocket, "reply", message)
+        if err is not None:
+            return {
+                "type": "message_reply_result",
+                "ok": False,
+                "code": err.get("code"),
+                "message": err.get("message"),
+                "recoverable": err.get("recoverable", False),
+            }
+        try:
+            message_id = int(message.get("message_id"))
+        except (TypeError, ValueError):
+            return {
+                "type": "message_reply_result",
+                "ok": False,
+                "code": "missing_message_id",
+                "message": "message_id is required",
+                "recoverable": True,
+            }
+        text = message.get("text")
+        if not isinstance(text, str):
+            return {
+                "type": "message_reply_result",
+                "ok": False,
+                "code": "missing_text",
+                "message": "text is required",
+                "recoverable": True,
+            }
+        replier = (getattr(state, "moniker", None) or "").strip()
+        from bbsengine6 import message as bb_message
+
+        try:
+            with self._message_conn() as conn:
+                result = bb_message.reply_to(conn, message_id, replier, text)
+        except Exception as e:
+            io.echo_traceback("bed.api.message._handle_reply:")
+            return {
+                "type": "message_reply_result",
+                "ok": False,
+                "code": CODE_DATABASE_ERROR,
+                "message": str(e),
+                "recoverable": False,
+            }
+        if not result.get("ok"):
+            return {
+                "type": "message_reply_result",
+                "ok": False,
+                "code": result.get("code"),
+                "message": result.get("code"),
+                "recoverable": result.get("code") in ("reply_too_long", "invalid_choice"),
+            }
+        return {
+            "type": "message_reply_result",
+            "ok": True,
+            "message_id": result["message_id"],
+            "choice": result.get("choice"),
+            "body": result.get("body"),
+        }
+
+
 # Op -> handler dispatch. Keeps handle_message() a flat dict lookup and
 # makes it obvious at import time that every op has exactly one
 # handler. Mirrors bed/api/bank.py:831-841.
@@ -909,4 +982,5 @@ _OP_TO_HANDLER = {
     "unsubscribe": MessageService._handle_unsubscribe,
     "list_pending": MessageService._handle_list_pending,
     "send": MessageService._handle_send,
+    "reply": MessageService._handle_reply,
 }

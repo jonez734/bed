@@ -292,6 +292,27 @@ class BedMessageServiceClient:
             }
 
 
+    async def reply(self, message_id: int, text: str) -> Dict[str, Any]:
+        """Reply to a message as the signed-in member.
+
+        The text is sent as typed, not matched here, so a free-text reply reaches the handler. The replier is the
+        session member on the server; this client never names a sender.
+        """
+        msg: Dict[str, Any] = {
+            "type": "message_reply",
+            "message_id": int(message_id),
+            "text": text,
+        }
+        try:
+            return await self._send_authed(msg)
+        except BedUnavailable as e:
+            return {
+                "ok": False,
+                "code": "bed_unavailable",
+                "message": str(e),
+            }
+
+
 _module_client: Optional[BedMessageServiceClient] = None
 
 
