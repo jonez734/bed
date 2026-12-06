@@ -115,12 +115,34 @@ CODE_MISSING_CONTENT = "missing_content"
 # ``bbsengine6.message.access``. The message module owns the verb
 # vocabulary; this dict is the only place bed-side code needs to
 # maintain the translation.
+
+def _channel_muted(channel: str, moniker: str) -> bool:
+    """True when ``moniker`` has muted ``channel`` (bbsengine6 mute table). Only the live push asks this."""
+    from bbsengine6.services import channel as bb_channel
+
+    return bool(bb_channel.mutes.is_muted(channel, moniker, args=None))
+
+
+def should_push(channel, moniker: str) -> bool:
+    """Whether the live push should reach ``moniker`` for ``channel``. A muted channel is not pushed. If the mute
+    lookup fails, the push goes ahead: a failed lookup must never hide a message."""
+    if not channel:
+        return True
+    try:
+        return not _channel_muted(channel, moniker)
+    except Exception:
+        return True
+
 _TYPE_TO_OP: Dict[str, str] = {
     "message_subscribe": "subscribe",
     "message_unsubscribe": "unsubscribe",
     "message_list_pending": "list_pending",
     "message_send": "send",
     "message_reply": "reply",
+    "channel_subscribe": "channel_subscribe",
+    "channel_unsubscribe": "channel_unsubscribe",
+    "channel_mute": "channel_mute",
+    "channel_unmute": "channel_unmute",
 }
 
 
@@ -639,6 +661,9 @@ class MessageService(BaseService):
         recipient = data.get("recipient_moniker")
         if not recipient:
             return
+        # Mute is push-only: a muted channel gets no live push, but the stored message stays pending and in history.
+        if not should_push(channel=data.get("channel"), moniker=recipient):
+            return
         async with self._subscribed_lock:
             targets = list(self._sessions.get(recipient, ()))
             if not targets and recipient in self._subscribed:
@@ -974,6 +999,48 @@ class MessageService(BaseService):
         }
 
 
+    def _channel_request(self, websocket, message, kind, action):
+        """Shared body for the four channel ops. The member is always the session member; a wire name is never used."""
+        state, err = self._check_access(websocket, kind, message)
+        if err is not None:
+            return {"type": f"{kind}_result", "ok": False, "code": err.get("code"),
+                    "message": err.get("message"), "recoverable": err.get("recoverable", False)}
+        channel = (message.get("channel") or "").strip()
+        if not channel:
+            return {"type": f"{kind}_result", "ok": False, "code": "missing_channel",
+                    "message": "channel is required", "recoverable": True}
+        member = (getattr(state, "moniker", None) or "").strip()
+        try:
+            from bbsengine6.services import channel as bb_channel
+
+            with self._message_conn() as conn:
+                result = action(bb_channel, channel, member, conn)
+        except Exception as e:
+            io.echo_traceback(f"bed.api.message._handle_{kind}:")
+            return {"type": f"{kind}_result", "ok": False, "code": CODE_DATABASE_ERROR,
+                    "message": str(e), "recoverable": False}
+        if not result.get("ok"):
+            return {"type": f"{kind}_result", "ok": False, "code": result.get("code"),
+                    "message": result.get("message"), "recoverable": False}
+        return {"type": f"{kind}_result", "ok": True, "channel": channel, "changed": result.get("changed")}
+
+    async def _handle_channel_subscribe(self, websocket, message):
+        return self._channel_request(websocket, message, "channel_subscribe",
+            lambda ch, name, member, conn: ch.subscriptions.subscribe(member, name, acting=member, conn=conn))
+
+    async def _handle_channel_unsubscribe(self, websocket, message):
+        return self._channel_request(websocket, message, "channel_unsubscribe",
+            lambda ch, name, member, conn: ch.subscriptions.unsubscribe(member, name, acting=member, conn=conn))
+
+    async def _handle_channel_mute(self, websocket, message):
+        return self._channel_request(websocket, message, "channel_mute",
+            lambda ch, name, member, conn: ch.mutes.mute(member, name, acting=member, conn=conn))
+
+    async def _handle_channel_unmute(self, websocket, message):
+        return self._channel_request(websocket, message, "channel_unmute",
+            lambda ch, name, member, conn: ch.mutes.unmute(member, name, acting=member, conn=conn))
+
+
 # Op -> handler dispatch. Keeps handle_message() a flat dict lookup and
 # makes it obvious at import time that every op has exactly one
 # handler. Mirrors bed/api/bank.py:831-841.
@@ -983,4 +1050,8 @@ _OP_TO_HANDLER = {
     "list_pending": MessageService._handle_list_pending,
     "send": MessageService._handle_send,
     "reply": MessageService._handle_reply,
+    "channel_subscribe": MessageService._handle_channel_subscribe,
+    "channel_unsubscribe": MessageService._handle_channel_unsubscribe,
+    "channel_mute": MessageService._handle_channel_mute,
+    "channel_unmute": MessageService._handle_channel_unmute,
 }
