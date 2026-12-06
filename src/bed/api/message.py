@@ -16,6 +16,10 @@
 #              "message_id": N, "recipient_id": N, "status": ...,
 #              "urgency": "...", "datestamp": "...",
 #              "reply_required": bool, "reply_options": [{"key", "label", "aliases"}]}
+#   Channel:  {"type": "channel_subscribe" | "channel_unsubscribe" | "channel_mute" | "channel_unmute",
+#              "channel": "<name>"}  -> "<type>_result" with ok, channel, changed
+#   Reply:    {"type": "message_reply", "message_id": N, "text": "..."}  -> "message_reply_result"
+#   The push carries the notify's channel, so a muted channel is skipped by the live push only.
 #
 # Authentication / authorization:
 #   Every handler delegates its per-op policy decision to

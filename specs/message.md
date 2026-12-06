@@ -367,6 +367,48 @@ any events that arrived while they were disconnected.
 
 ---
 
+#### 3.1.4 `message_send`
+
+Sends a message as the session member (a sysop may name another sender).
+
+```json
+{"type": "message_send", "recipients": ["bob"], "content": "hi",
+ "channel": "member:direct", "urgency": "ROUTINE"}
+```
+
+Response: `message_send_result` with `ok`, and `message_id` and `channel` on success. Refused with
+`missing_recipients` or `missing_content` when the fields are empty.
+
+#### 3.1.5 `message_reply`
+
+Replies to a notice as the session member. The replier is never taken from the wire.
+
+```json
+{"type": "message_reply", "message_id": 42, "text": "Y"}
+```
+
+`text` is sent as typed, so free text reaches the handler. Response: `message_reply_result` with `ok`, and on success
+`message_id` (the reply), `choice` (the matched option key, or null) and `body`. A refusal carries the code from
+`bbsengine6.message.reply_to` (`not_recipient`, `expired`, `already_replied`, `reply_too_long`, and others).
+
+#### 3.1.6 Channel subscriptions and mute
+
+Four ops, each acting only on the session member's own row. The channel is the only field the client sends.
+
+```json
+{"type": "channel_subscribe",   "channel": "empyre:global"}
+{"type": "channel_unsubscribe", "channel": "empyre:global"}
+{"type": "channel_mute",        "channel": "empyre:global"}
+{"type": "channel_unmute",      "channel": "empyre:global"}
+```
+
+Responses are `<type>_result` (`channel_subscribe_result` and so on), with `ok`, `channel`, and `changed` (false when the
+call was a no-op, such as subscribing twice). A missing channel is refused with `missing_channel`.
+
+- **Subscribe and unsubscribe** change the stored subscription (`engine.__channel_subscriber`).
+- **Mute and unmute** change the push-only mute (`engine.channel_mute`). Mute stops the live push for that channel.
+  Pending lists and history still include the messages, so mute never hides anything.
+
 ## 4. Service registration
 
 `MessageService` is one of the three services `BED.start()` registers
@@ -813,10 +855,20 @@ class BedMessageServiceClient:
     async def subscribe(self, moniker: str) -> Dict[str, Any]: ...
     async def unsubscribe(self, moniker: Optional[str] = None) -> Dict[str, Any]: ...
     async def list_pending(self, moniker: Optional[str] = None) -> Dict[str, Any]: ...
+    async def send_message(self, recipients: list, content: str, channel: str = "member:direct",
+                           urgency: str = "ROUTINE", sender: Optional[str] = None) -> Dict[str, Any]: ...
+    async def reply(self, message_id: int, text: str) -> Dict[str, Any]: ...
+    async def subscribe_channel(self, channel: str) -> Dict[str, Any]: ...
+    async def unsubscribe_channel(self, channel: str) -> Dict[str, Any]: ...
+    async def mute_channel(self, channel: str) -> Dict[str, Any]: ...
+    async def unmute_channel(self, channel: str) -> Dict[str, Any]: ...
 
 def get_message_client(connection: BedConnection) -> BedMessageServiceClient: ...
 def reset_message_client() -> None: ...
 ```
+
+Channel methods send one channel name and never a member: the server takes the member from the session.
+`send_message` and `reply` send the text as typed.
 
 ### 7.1 `subscribe(moniker)`
 
