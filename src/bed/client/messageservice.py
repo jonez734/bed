@@ -313,6 +313,31 @@ class BedMessageServiceClient:
             }
 
 
+    async def _channel_op(self, op_type: str, channel: str) -> Dict[str, Any]:
+        """Send one channel op for the signed-in member. The server takes the member from the session."""
+        msg: Dict[str, Any] = {"type": op_type, "channel": channel}
+        try:
+            return await self._send_authed(msg)
+        except BedUnavailable as e:
+            return {"ok": False, "code": "bed_unavailable", "message": str(e)}
+
+    async def subscribe_channel(self, channel: str) -> Dict[str, Any]:
+        """Subscribe the signed-in member to ``channel``. Subscribing twice is a no-op (``changed`` is False)."""
+        return await self._channel_op("channel_subscribe", channel)
+
+    async def unsubscribe_channel(self, channel: str) -> Dict[str, Any]:
+        """Unsubscribe the signed-in member from ``channel``. Unsubscribing when not subscribed is a no-op."""
+        return await self._channel_op("channel_unsubscribe", channel)
+
+    async def mute_channel(self, channel: str) -> Dict[str, Any]:
+        """Mute ``channel`` for the signed-in member. Mute stops the live push only; history still shows everything."""
+        return await self._channel_op("channel_mute", channel)
+
+    async def unmute_channel(self, channel: str) -> Dict[str, Any]:
+        """Unmute ``channel`` for the signed-in member, so the live push resumes."""
+        return await self._channel_op("channel_unmute", channel)
+
+
 _module_client: Optional[BedMessageServiceClient] = None
 
 
