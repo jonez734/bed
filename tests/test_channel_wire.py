@@ -38,7 +38,7 @@ def test_the_channel_ops_are_routed():
 def test_a_denied_gate_changes_nothing():
     svc = _Svc(state=None, err={"code": "forbidden", "message": "no", "recoverable": False})
     with patch("bbsengine6.services.channel.subscriptions") as subs:
-        out = _run(m.MessageService._handle_channel_subscribe, svc, {"channel": "empyre:global"})
+        out = _run(m.MessageService._handle_channel_subscribe, svc, {"channel": "empyre:news"})
     assert out["ok"] is False and out["code"] == "forbidden"
     subs.subscribe.assert_not_called()
 
@@ -47,7 +47,7 @@ def test_the_member_is_the_session_member_not_a_wire_name():
     svc = _Svc(state=SimpleNamespace(moniker="ada"))
     with patch("bbsengine6.services.channel.subscriptions") as subs:
         subs.subscribe.return_value = {"ok": True, "changed": True}
-        _run(m.MessageService._handle_channel_subscribe, svc, {"channel": "empyre:global", "moniker": "bob"})
+        _run(m.MessageService._handle_channel_subscribe, svc, {"channel": "empyre:news", "moniker": "bob"})
     assert subs.subscribe.call_args.args[0] == "ada"
     assert subs.subscribe.call_args.kwargs["acting"] == "ada"
 

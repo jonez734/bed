@@ -396,10 +396,10 @@ Replies to a notice as the session member. The replier is never taken from the w
 Four ops, each acting only on the session member's own row. The channel is the only field the client sends.
 
 ```json
-{"type": "channel_subscribe",   "channel": "empyre:global"}
-{"type": "channel_unsubscribe", "channel": "empyre:global"}
-{"type": "channel_mute",        "channel": "empyre:global"}
-{"type": "channel_unmute",      "channel": "empyre:global"}
+{"type": "channel_subscribe",   "channel": "empyre:news"}
+{"type": "channel_unsubscribe", "channel": "empyre:news"}
+{"type": "channel_mute",        "channel": "empyre:news"}
+{"type": "channel_unmute",      "channel": "empyre:news"}
 ```
 
 Responses are `<type>_result` (`channel_subscribe_result` and so on), with `ok`, `channel`, and `changed` (false when the

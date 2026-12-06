@@ -17,7 +17,7 @@ class _Recording(BedMessageServiceClient):
         return {"ok": True, "type": message["type"] + "_result", "changed": True}
 
 
-def _call(method, channel="empyre:global"):
+def _call(method, channel="empyre:news"):
     c = _Recording()
     out = asyncio.run(getattr(c, method)(channel))
     return c.sent, out
@@ -25,23 +25,23 @@ def _call(method, channel="empyre:global"):
 
 def test_subscribe_sends_channel_subscribe_with_the_channel_only():
     sent, out = _call("subscribe_channel")
-    assert sent == [{"type": "channel_subscribe", "channel": "empyre:global"}]
+    assert sent == [{"type": "channel_subscribe", "channel": "empyre:news"}]
     assert out["ok"] is True
 
 
 def test_unsubscribe_sends_channel_unsubscribe():
     sent, _ = _call("unsubscribe_channel")
-    assert sent == [{"type": "channel_unsubscribe", "channel": "empyre:global"}]
+    assert sent == [{"type": "channel_unsubscribe", "channel": "empyre:news"}]
 
 
 def test_mute_sends_channel_mute():
     sent, _ = _call("mute_channel")
-    assert sent == [{"type": "channel_mute", "channel": "empyre:global"}]
+    assert sent == [{"type": "channel_mute", "channel": "empyre:news"}]
 
 
 def test_unmute_sends_channel_unmute():
     sent, _ = _call("unmute_channel")
-    assert sent == [{"type": "channel_unmute", "channel": "empyre:global"}]
+    assert sent == [{"type": "channel_unmute", "channel": "empyre:news"}]
 
 
 def test_no_client_method_names_a_member():
