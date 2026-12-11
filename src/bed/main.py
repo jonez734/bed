@@ -576,8 +576,15 @@ def _apply_database_config(args: argparse.Namespace, cfg: dict) -> None:
     ``user``, ``password``; only those that the CLI did not set explicitly
     are applied, so ``dsn`` plays nicely with explicit ``--database*`` flags.
     """
-    _apply_config_section(args, cfg, "database", DATABASE_FIELDS)
     defaults = _get_bed_defaults()
+    # bed --install runs the bootstrap, whose superuser steps need the login role. Decided before the config is applied,
+    # so the shipped bed.json user (the bed role) does not win for the install. An explicit --databaseuser still wins,
+    # and the service path keeps the bed role.
+    if getattr(args, "install", False) is True and args.databaseuser == defaults["databaseuser"]:
+        import getpass
+
+        args.databaseuser = getpass.getuser()
+    _apply_config_section(args, cfg, "database", DATABASE_FIELDS)
     # A config user applies whenever the CLI left the default in place. The default user happens to be
     # "bed", which is also a valid configured user, so comparing against it is what decides "not set".
     if "databaseuser" in cfg and args.databaseuser == defaults["databaseuser"]:

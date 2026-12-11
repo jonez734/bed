@@ -129,3 +129,58 @@ def test_every_bootstrap_sub_check_is_registered_for_the_install_run():
             assert bbs_module.is_module_registered(f"bbsengine6.backend.{name}"), name
     finally:
         bbs_module.set_require_registration(True)
+
+
+def test_install_defaults_the_database_user_to_the_login_user_when_nothing_sets_it(monkeypatch):
+    """bed --install runs the bootstrap, whose superuser steps need the login role. With no --databaseuser and no config
+    user, the install uses the OS login user, not the bed role. The service path keeps the bed role."""
+    import getpass
+
+    import importlib
+    bedmain = importlib.import_module("bed.main")
+
+    monkeypatch.setattr(getpass, "getuser", lambda: "zz_login_user")
+    args = _args(install=True)
+    args.databaseuser = bedmain._get_bed_defaults()["databaseuser"]
+    bedmain._apply_database_config(args, {})
+    assert args.databaseuser == "zz_login_user"
+
+
+def test_the_service_path_keeps_the_bed_role_when_nothing_sets_it(monkeypatch):
+    import getpass
+
+    import importlib
+    bedmain = importlib.import_module("bed.main")
+
+    monkeypatch.setattr(getpass, "getuser", lambda: "zz_login_user")
+    args = _args(install=False)
+    args.databaseuser = bedmain._get_bed_defaults()["databaseuser"]
+    bedmain._apply_database_config(args, {"databaseuser": "bed"})
+    assert args.databaseuser == "bed"
+
+
+def test_an_explicit_databaseuser_is_never_overridden_by_the_login_user(monkeypatch):
+    import getpass
+
+    import importlib
+    bedmain = importlib.import_module("bed.main")
+
+    monkeypatch.setattr(getpass, "getuser", lambda: "zz_login_user")
+    args = _args(install=True)
+    args.databaseuser = "jam"
+    bedmain._apply_database_config(args, {})
+    assert args.databaseuser == "jam"
+
+
+def test_install_ignores_the_shipped_config_user_and_uses_the_login_user(monkeypatch):
+    """bed.json ships with user 'bed'. The install must still use the login user, or bed --install runs as the bed role,
+    whose superuser steps are refused."""
+    import getpass
+    import importlib
+
+    bedmain = importlib.import_module("bed.main")
+    monkeypatch.setattr(getpass, "getuser", lambda: "zz_login_user")
+    args = _args(install=True)
+    args.databaseuser = bedmain._get_bed_defaults()["databaseuser"]
+    bedmain._apply_database_config(args, {"databaseuser": "bed"})
+    assert args.databaseuser == "zz_login_user"
