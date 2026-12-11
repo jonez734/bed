@@ -188,6 +188,28 @@ def ensure_startup(args):
         )
         return False
 
+    # require_registration (on by default) makes bbsengine6 refuse a module that has not called register(). The bootstrap
+    # module is ours to register for this run, so register it before running it. The check stays on for everything else.
+    from bbsengine6 import module as bbs_module
+    import importlib
+    bootstrap_main = importlib.import_module("bbsengine6.startup.main")
+
+    bbs_module.register("main", "bbsengine6.startup.main", "install", {
+        "init": bootstrap_main.init,
+        "access": bootstrap_main.access,
+        "buildargs": bootstrap_main.buildargs,
+        "main": bootstrap_main.main,
+    })
+    # bbsengine6's startup runs its stages from bbsengine6.backend (BACKEND_STAGES). Each is checked the same way.
+    import importlib
+    for stage in ("stage_zero", "stage_one"):
+        stage_mod = importlib.import_module(f"bbsengine6.backend.{stage}")
+        bbs_module.register(stage, f"bbsengine6.backend.{stage}", "install", {
+            "init": getattr(stage_mod, "init", lambda *a, **k: True),
+            "access": getattr(stage_mod, "access", lambda *a, **k: True),
+            "buildargs": getattr(stage_mod, "buildargs", lambda *a, **k: None),
+            "main": stage_mod.main,
+        })
     try:
         result = startuplib.runmodule(args, "main")
     except (

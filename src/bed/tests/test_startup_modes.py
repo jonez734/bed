@@ -70,3 +70,40 @@ def test_verify_install_false_when_engine_schema_missing():
          patch.object(bedstartup.database, "schemaexists", return_value=False):
         connect.return_value.__enter__.return_value = MagicMock()
         assert bedstartup.verify_install(args) is False
+
+
+def test_install_registers_the_bootstrap_module_before_running_it():
+    """require_registration is true by default, and bbsengine6 refuses a module that is not registered. The install branch
+    must register the bootstrap module ('main') first, or `bed --install` never reaches bbsengine6 startup."""
+    from bbsengine6 import module as bbs_module
+
+    bbs_module.set_require_registration(True)
+    try:
+        args = _args(install=True)
+        checked = []
+
+        def fake_runmodule(a, name, **kw):
+            checked.append((name, bbs_module.is_module_registered(name)))
+            return False  # stop after the registration check; the bootstrap itself is not under test
+
+        with patch.object(bedstartup.startuplib, "runmodule", side_effect=fake_runmodule):
+            bedstartup.ensure_startup(args)
+        assert checked[0] == ("main", True)
+    finally:
+        bbs_module.set_require_registration(True)
+
+
+def test_the_bootstrap_stages_are_registered_for_the_install_run():
+    """bbsengine6's startup runs stage_zero and stage_one from bbsengine6.backend. Each must be registered, or the install
+    stops at stage_zero."""
+    from bbsengine6 import module as bbs_module
+
+    bbs_module.set_require_registration(True)
+    try:
+        args = _args(install=True)
+        with patch.object(bedstartup.startuplib, "runmodule", return_value=False):
+            bedstartup.ensure_startup(args)
+        for name in ("stage_zero", "stage_one"):
+            assert bbs_module.is_module_registered(name), name
+    finally:
+        bbs_module.set_require_registration(True)
