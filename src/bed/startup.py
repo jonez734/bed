@@ -205,8 +205,12 @@ def ensure_startup(args):
     import importlib
     bootstrap_checks = (
         "stage_zero", "stage_one",
+        # stage_zero's sub-checks
         "checkcreatedb", "checkdatabase", "checkextensions", "checkroles", "checkzoid6role",
         "checkfunctions", "checkzoid6owner", "checksuperuser", "checkwebserverrole",
+        # stage_one's sub-checks
+        "checkbank", "checkchannel", "checkclasses", "checkengine", "checkmemberflag",
+        "checkmember_moniker_format", "checkmessage", "checkpasswordformat",
     )
     for name in bootstrap_checks:
         mod = importlib.import_module(f"bbsengine6.backend.{name}")

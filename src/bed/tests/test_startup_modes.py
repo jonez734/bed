@@ -119,9 +119,12 @@ def test_every_bootstrap_sub_check_is_registered_for_the_install_run():
         args = _args(install=True)
         with patch.object(bedstartup.startuplib, "runmodule", return_value=False):
             bedstartup.ensure_startup(args)
+        from bbsengine6.backend import stage_one, stage_zero
         for name in (
             "checkcreatedb", "checkdatabase", "checkextensions", "checkroles", "checkzoid6role",
             "checkfunctions", "checkzoid6owner", "checksuperuser", "checkwebserverrole",
+            "checkbank", "checkchannel", "checkclasses", "checkengine", "checkmemberflag",
+            "checkmember_moniker_format", "checkmessage", "checkpasswordformat",
         ):
             assert bbs_module.is_module_registered(f"bbsengine6.backend.{name}"), name
     finally:
