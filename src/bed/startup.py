@@ -200,16 +200,25 @@ def ensure_startup(args):
         "buildargs": bootstrap_main.buildargs,
         "main": bootstrap_main.main,
     })
-    # bbsengine6's startup runs its stages from bbsengine6.backend (BACKEND_STAGES). Each is checked the same way.
+    # bbsengine6's startup runs its stages from bbsengine6.backend, and each stage runs its sub-checks the same way. Every
+    # one is checked through module.check, so each must be registered. Registering them here is the whole fix.
     import importlib
-    for stage in ("stage_zero", "stage_one"):
-        stage_mod = importlib.import_module(f"bbsengine6.backend.{stage}")
-        bbs_module.register(stage, f"bbsengine6.backend.{stage}", "install", {
-            "init": getattr(stage_mod, "init", lambda *a, **k: True),
-            "access": getattr(stage_mod, "access", lambda *a, **k: True),
-            "buildargs": getattr(stage_mod, "buildargs", lambda *a, **k: None),
-            "main": stage_mod.main,
-        })
+    bootstrap_checks = (
+        "stage_zero", "stage_one",
+        "checkcreatedb", "checkdatabase", "checkextensions", "checkroles", "checkzoid6role",
+        "checkfunctions", "checkzoid6owner", "checksuperuser", "checkwebserverrole",
+    )
+    for name in bootstrap_checks:
+        mod = importlib.import_module(f"bbsengine6.backend.{name}")
+        api = {
+            "init": getattr(mod, "init", lambda *a, **k: True),
+            "access": getattr(mod, "access", lambda *a, **k: True),
+            "buildargs": getattr(mod, "buildargs", lambda *a, **k: None),
+            "main": mod.main,
+        }
+        # Stages are looked up by their bare name (runstage); sub-checks by their full backend path (stage_zero's loop).
+        bbs_module.register(name, f"bbsengine6.backend.{name}", "install", api)
+        bbs_module.register(f"bbsengine6.backend.{name}", f"bbsengine6.backend.{name}", "install", api)
     try:
         result = startuplib.runmodule(args, "main")
     except (

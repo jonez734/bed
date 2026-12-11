@@ -107,3 +107,22 @@ def test_the_bootstrap_stages_are_registered_for_the_install_run():
             assert bbs_module.is_module_registered(name), name
     finally:
         bbs_module.set_require_registration(True)
+
+
+def test_every_bootstrap_sub_check_is_registered_for_the_install_run():
+    """stage_zero and stage_one run their sub-checks through module.check, which refuses any unregistered module when
+    require_registration is on. Each sub-check the install runs must be registered, or bed --install stops at the first one."""
+    from bbsengine6 import module as bbs_module
+
+    bbs_module.set_require_registration(True)
+    try:
+        args = _args(install=True)
+        with patch.object(bedstartup.startuplib, "runmodule", return_value=False):
+            bedstartup.ensure_startup(args)
+        for name in (
+            "checkcreatedb", "checkdatabase", "checkextensions", "checkroles", "checkzoid6role",
+            "checkfunctions", "checkzoid6owner", "checksuperuser", "checkwebserverrole",
+        ):
+            assert bbs_module.is_module_registered(f"bbsengine6.backend.{name}"), name
+    finally:
+        bbs_module.set_require_registration(True)
