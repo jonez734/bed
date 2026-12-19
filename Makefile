@@ -6,7 +6,7 @@ WHEELS_DIR ?= $(CURDIR)/../dist-wheels
 VERSION_SCRIPT ?= $(CURDIR)/../scripts/next_version.sh
 # Removes build.stale.*, dist.stale.*, *.egg-info.stale.*, and (with --build) the live build/.
 RM_STALE_BUILDS ?= $(CURDIR)/../scripts/rm-stale-builds.sh
-VERSION ?= $(shell $(VERSION_SCRIPT) 0.5.1.dev $(WHEELS_DIR))
+VERSION ?= 0.6.0.dev20261218164342
 
 PYTHON ?= python3.12
 # Interpreter for the --no-isolation wheel builds: a private build venv that holds
