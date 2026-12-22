@@ -1,9 +1,9 @@
-"""bed's Makefile version targets use the shared unique build version.
+"""Bed's venv wheel gets a fresh version and is verified after installation.
 
-Every project uses <prefix>YYYYMMDDHHMMSS, with the prefix 0.5.0.dev and the shared
-scripts/next_version.sh in the meta-repo. A minute-resolution date stamp lets two builds
-share a name, which is what these tests guard against. The deploy alias and the bbsengine6
-build that deploy-venv runs first are also checked.
+The shared next_version.sh avoids wheel-name collisions. The version is stamped in the
+scratch build tree so a deploy by zoid6 never mutates the shared source checkout. The
+installer also force-reinstalls Bed itself and compares the installed package tree with
+the wheel, guarding against same-version pip no-ops.
 """
 
 import pathlib
@@ -20,7 +20,10 @@ def _text():
 
 @pytest.mark.unit
 def test_version_uses_the_shared_next_version_script():
-    assert "next_version.sh" in _text()
+    block = _deploy_venv_block()
+    assert "$(VERSION_SCRIPT)" in block
+    assert "--dry-run" in block
+    assert "$(BED_DEV_VERSION_PREFIX)" in block
 
 
 @pytest.mark.unit
@@ -29,11 +32,33 @@ def test_version_is_not_minute_resolution():
 
 
 @pytest.mark.unit
-def test_version_prefix_is_0_5_1_dev():
+def test_bbsengine6_dependency_uses_0_5_1_dev():
     text = _text()
     assert "0.5.1.dev" in text
     assert "0.4.0.dev" not in text
     assert "0.0.3.dev" not in text
+
+
+@pytest.mark.unit
+def test_deploy_venv_stamps_version_in_scratch_not_source():
+    block = _deploy_venv_block()
+    assert '"$$work/src/bed/_version.py"' in block
+    assert "$(MAKE) version" not in block
+
+
+@pytest.mark.unit
+def test_deploy_venv_force_reinstalls_bed_and_verifies_wheel_contents():
+    block = _deploy_venv_block()
+    assert '--no-deps --force-reinstall "$$wheel_copy"' in block
+    assert 'cp "$$wheel" "$$wheel_copy"' in block
+    assert 'for candidate in "$(WHEEL_DIR)"/bed-*.whl' in block
+    assert 'wheel="$(WHEEL_DIR)"/bed-*.whl' not in block
+    assert "no bed wheel found in $(WHEEL_DIR)" in block
+    assert block.index('cp "$$wheel" "$$wheel_copy"') < block.index(
+        "$(VENV_DIR)/bin/pip install --no-deps --force-reinstall"
+    )
+    assert "pip show bed" in block
+    assert "installed $$f differs from wheel contents" in block
 
 
 @pytest.mark.unit

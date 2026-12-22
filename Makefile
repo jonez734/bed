@@ -1,9 +1,11 @@
 PROJECT = bed
 OUTDIR = /srv/repo/$(PROJECT)/
-# Build version: 0.5.1.dev<YYYYMMDDHHMMSS>, unique per build (shared script in the meta-repo).
+# Build tooling. venv deploys stamp their wheel with a fresh 0.6.0.dev version in a scratch
+# tree; the checked-in VERSION remains for explicit `make version` / release workflows.
 # Override WHEELS_DIR when building outside the meta-repo.
 WHEELS_DIR ?= $(CURDIR)/../dist-wheels
 VERSION_SCRIPT ?= $(CURDIR)/../scripts/next_version.sh
+BED_DEV_VERSION_PREFIX ?= 0.6.0.dev
 # Removes build.stale.*, dist.stale.*, *.egg-info.stale.*, and (with --build) the live build/.
 RM_STALE_BUILDS ?= $(CURDIR)/../scripts/rm-stale-builds.sh
 VERSION ?= 0.6.0.dev20261218164342
@@ -389,23 +391,49 @@ deploy-venv: clean stale-build build-env
 ifeq ($(EDITABLE),1)
 	$(MAKE) -C src install
 else
-	$(MAKE) version
 	# Build from a scratch copy. setuptools writes build/ and src/bed.egg-info into the tree it
 	# builds, and a deploy run as another account (zoid6) cannot rewrite what a different account
-	# created there. The copy takes the build's output, so the project tree is not written to.
+	# created there. Stamp the scratch copy with a unique version too: pip otherwise skips a wheel
+	# whose version matches the installed one, even if its source files differ.
 	$(RM_STALE_BUILDS) --build $(CURDIR)
-	@work="$$(mktemp -d)" && \
-	trap 'rm -rf "$$work"' EXIT && \
-	tar -C $(CURDIR) --exclude=./build --exclude='./build.stale.*' --exclude='*.egg-info' \
-		--exclude='*.stale.*' --exclude=__pycache__ --exclude=./dist -cf - . | tar -C "$$work" -xf - && \
-	$(BUILD_PYTHON) -m build --no-isolation --wheel --outdir $(WHEEL_DIR) "$$work"
+	@set -eu; \
+	work="$$(mktemp -d)"; \
+	trap 'rm -rf "$$work"' EXIT; \
+	tar -C "$(CURDIR)" --exclude=./build --exclude='./build.stale.*' --exclude='*.egg-info' \
+		--exclude='*.stale.*' --exclude=__pycache__ --exclude=./dist -cf - . | tar -C "$$work" -xf -; \
+	version="$$("$(VERSION_SCRIPT)" --dry-run "$(BED_DEV_VERSION_PREFIX)" bed \
+		--wheels-dir "$(WHEEL_DIR)" | sed -n 's/^Version: //p' | head -1)"; \
+	if [ -z "$$version" ]; then echo "bed deploy: could not determine a unique wheel version" >&2; exit 1; fi; \
+	githash="$$(git -C "$(CURDIR)" log -1 --format='%H' 2>/dev/null | cut -c 1-16)"; \
+	printf '__version__ = "%s"\n__datestamp__ = "%s"\n__githash__ = "%s"\n' \
+		"$$version" "$$version" "$$githash" > "$$work/src/bed/_version.py"; \
+	$(BUILD_PYTHON) -m build --no-isolation --wheel --outdir "$(WHEEL_DIR)" "$$work"
 	$(call CHECK_CONFIGURED,$(WHEEL_DIR))
-	$(VENV_DIR)/bin/pip install $(PIP_UPGRADE_FLAG) $(WHEEL_DIR)/*.whl 2>/dev/null
-	# TODO(verify-install): after this `pip install` of bed's wheel,
-	# compare the wheel's METADATA Version against `pip show bed`.
-	# Same rationale as the bbsengine6 check above. Editable branch
-	# (the ifeq $(EDITABLE)=1 above) installs from source, not a wheel,
-	# so the comparison semantics differ — skip the check there.
+	# Snapshot the wheel before pip installs it; then verify the installed package against that snapshot.
+	@set -eu; \
+	verify="$$(mktemp -d)"; trap 'rm -rf "$$verify"' EXIT; \
+	wheel=""; \
+	for candidate in "$(WHEEL_DIR)"/bed-*.whl; do \
+		if [ -f "$$candidate" ]; then wheel="$$candidate"; break; fi; \
+	done; \
+	if [ -z "$$wheel" ]; then echo "bed deploy: no bed wheel found in $(WHEEL_DIR)" >&2; exit 1; fi; \
+	want="$$(unzip -p "$$wheel" '*/METADATA' | sed -n 's/^Version: //p' | head -1)"; \
+	wheel_name="$$(basename "$$wheel")"; wheel_copy="$$verify/$$wheel_name"; \
+	cp "$$wheel" "$$wheel_copy"; unzip -q "$$wheel" -d "$$verify"; \
+	$(VENV_DIR)/bin/pip install $(PIP_UPGRADE_FLAG) $(WHEEL_DIR)/*.whl; \
+	$(VENV_DIR)/bin/pip install --no-deps --force-reinstall "$$wheel_copy"; \
+	have="$$($(VENV_DIR)/bin/python -m pip show bed | sed -n 's/^Version: //p')"; \
+	if [ -z "$$want" ] || [ "$$have" != "$$want" ]; then \
+		echo "bed deploy: installed version '$$have' does not match wheel version '$$want'" >&2; exit 1; \
+	fi; \
+	site="$$($(VENV_DIR)/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"; \
+	(cd "$$verify" && find bed -type f -not -path '*/__pycache__/*' | sort) > "$$verify/files"; \
+	while IFS= read -r f; do \
+		if ! cmp -s "$$verify/$$f" "$$site/$$f"; then \
+			echo "bed deploy: installed $$f differs from wheel contents" >&2; exit 1; \
+		fi; \
+	done < "$$verify/files"; \
+	echo "bed $$want installed and verified in $(VENV_DIR)"
 endif
 	-rm -rf $(WHEEL_DIR)
 	@echo "bed installed into $(VENV_DIR)$(if $(EDITABLE), in dev/editable mode)"
