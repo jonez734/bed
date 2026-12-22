@@ -39,6 +39,8 @@ class TestPackagedJson(unittest.TestCase):
         self.assertIsInstance(data, dict)
         self.assertIn("websocket", data)
         self.assertIn("postoffice", data)
+        self.assertIs(data["postoffice"]["enabled"], False)
+        self.assertIs(data["postoffice"]["required"], False)
 
 
 if __name__ == "__main__":

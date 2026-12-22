@@ -26,7 +26,7 @@ classifiers = [
     "Topic :: Terminals",
 ]
 dependencies = [
-    "bbsengine6>=0.5.0.dev20261106",
+    "bbsengine6>=0.5.1.dev20261218164342",
     "websockets>=12.0",
 ]
 
@@ -83,4 +83,3 @@ reportUnknownVariableType = false
 reportUnknownMemberType = false
 include = ["src"]
 exclude = ["**/__pycache__", "**/tests"]
-

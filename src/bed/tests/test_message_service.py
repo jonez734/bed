@@ -193,7 +193,7 @@ def test_dispatch_notification_removes_dead_subscriber():
 
 
 def test_list_pending_returns_db_messages():
-    """_handle_list_pending delegates to bbsengine6.message.get_pending_messages."""
+    """_handle_list_pending delegates with the Bed daemon's DB settings."""
     from bed.api import message as message_module
     from bed.api.message import MessageService
 
@@ -220,7 +220,31 @@ def test_list_pending_returns_db_messages():
     assert result["ok"] is True
     assert result["moniker"] == "alice"
     assert result["messages"] == fake_messages
-    m.assert_called_once_with("alice", limit=50, before=None)
+    m.assert_called_once_with(
+        "alice",
+        limit=50,
+        before=None,
+        database="test_db",
+        connection_args=service.args,
+    )
+
+
+def test_message_listener_rejects_needinfo_without_opening_connection(caplog):
+    from bed.api import message as message_module
+    from bed.api.message import MessageService
+
+    args = _make_args()
+    args.databasename = "NEEDINFO"
+    service = MessageService(args, _make_session_manager())
+    with patch.object(
+        message_module.psycopg.AsyncConnection,
+        "connect",
+        new_callable=AsyncMock,
+    ) as connect:
+        asyncio.run(service._listen_loop())
+
+    connect.assert_not_awaited()
+    assert "Bed message-service database is not configured" in caplog.text
 
 
 def test_list_pending_rejects_empty_moniker():
@@ -743,9 +767,103 @@ def test_list_pending_returns_messages_when_access_returns_true():
     assert result["ok"] is True
     assert result["moniker"] == "alice"
     assert result["messages"] == fake_messages
-    gp.assert_called_once_with("alice", limit=50, before=None)
+    gp.assert_called_once_with(
+        "alice",
+        limit=50,
+        before=None,
+        database="test_db",
+        connection_args=service.args,
+    )
     assert len(calls) == 1
     assert calls[0]["op"] == "list_pending"
+
+
+def test_list_pending_reports_unconfigured_database_clearly():
+    from bed.api import message as message_module
+    from bed.api.message import MessageService
+    from bbsengine6.database import DatabaseConfigurationError
+
+    fake, _calls = _patched_access(allow=True)
+    sm = _make_session_manager()
+    sm.get_by_websocket.return_value = _FakeState("alice")
+    service = MessageService(_make_args(), sm)
+    with patch.object(
+        message_module,
+        "get_pending_page",
+        side_effect=DatabaseConfigurationError(
+            "Bed database is not configured; set database.name"
+        ),
+    ), patch.object(message_module, "_message_access", fake):
+        result = asyncio.run(
+            service._handle_list_pending(
+                MagicMock(),
+                {"type": "message_list_pending", "moniker": "alice"},
+            )
+        )
+
+    assert result["ok"] is False
+    assert result["code"] == "database_not_configured"
+    assert "set database.name" in result["message"]
+    assert result["messages"] == []
+
+
+def test_list_pending_reports_database_connection_target_clearly():
+    from bed.api import message as message_module
+    from bed.api.message import MessageService
+    from bbsengine6.database import DatabaseConnectionError
+
+    fake, _calls = _patched_access(allow=True)
+    sm = _make_session_manager()
+    sm.get_by_websocket.return_value = _FakeState("alice")
+    service = MessageService(_make_args(), sm)
+    with patch.object(
+        message_module,
+        "get_pending_page",
+        side_effect=DatabaseConnectionError(
+            "Could not obtain a PostgreSQL connection to database 'test_db'"
+        ),
+    ), patch.object(message_module, "_message_access", fake):
+        result = asyncio.run(
+            service._handle_list_pending(
+                MagicMock(),
+                {"type": "message_list_pending", "moniker": "alice"},
+            )
+        )
+
+    assert result["ok"] is False
+    assert result["code"] == "database_unavailable"
+    assert "test_db" in result["message"]
+    assert result["messages"] == []
+
+
+def test_list_pending_rejects_needinfo_before_outbox_or_database_query():
+    from bed.api import message as message_module
+    from bed.api.message import MessageService
+
+    fake, _calls = _patched_access(allow=True)
+    sm = _make_session_manager()
+    sm.get_by_websocket.return_value = _FakeState("alice")
+    args = _make_args()
+    args.databasename = "NEEDINFO"
+    service = MessageService(args, sm)
+    service._dispatch_commit_outbox = MagicMock(return_value=[])
+    with patch.object(message_module, "get_pending_page") as get_pending_page, patch.object(
+        message_module, "_message_access", fake
+    ):
+        result = asyncio.run(
+            service._handle_list_pending(
+                MagicMock(),
+                {"type": "message_list_pending", "moniker": "alice"},
+            )
+        )
+
+    assert result["ok"] is False
+    assert result["code"] == "database_not_configured"
+    assert "NEEDINFO" in result["message"]
+    assert "Bed inbox database" in result["message"]
+    assert result["messages"] == []
+    get_pending_page.assert_not_called()
+    service._dispatch_commit_outbox.assert_not_called()
 
 
 # ---------- dispatch ----------
@@ -927,7 +1045,9 @@ def test_message_service_constructor_accepts_token_kwargs():
 
     secret = secrets.token_bytes(32)
     store = InMemoryTokenStore()
-    clock = lambda: 1700000000.0
+
+    def clock():
+        return 1700000000.0
 
     service = MessageService(
         _make_args(),
@@ -2020,6 +2140,7 @@ def test_handle_list_pending_token_aware_returns_messages():
         token_store=token_store,
         instance_id=instance_id,
     )
+    service._dispatch_commit_outbox = MagicMock(return_value=[])
 
     fake_messages = [
         {"id": 1, "urgency": "ROUTINE", "content": "hello"},
@@ -2031,7 +2152,13 @@ def test_handle_list_pending_token_aware_returns_messages():
     assert result["ok"] is True
     assert result["moniker"] == "alice"
     assert result["messages"] == fake_messages
-    gp.assert_called_once_with("alice", limit=50, before=None)
+    gp.assert_called_once_with(
+        "alice",
+        limit=50,
+        before=None,
+        database="test_db",
+        connection_args=service.args,
+    )
 
 
 def test_handle_list_pending_token_aware_rejects_revoked_token():
@@ -2371,5 +2498,3 @@ def test_legacy_session_attrs_still_authorize_when_no_claims():
     with patch("bed.api.message._message_access", side_effect=real_access):
         _state, err = service._check_access(ws, "subscribe", msg)
     assert err is None
-
-

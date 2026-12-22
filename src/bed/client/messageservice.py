@@ -236,7 +236,11 @@ class BedMessageServiceClient:
         return reply
 
     async def list_pending(
-        self, moniker: Optional[str] = None
+        self,
+        moniker: Optional[str] = None,
+        *,
+        limit: int = 50,
+        before: Optional[list] = None,
     ) -> Dict[str, Any]:
         """List pending messages for ``moniker`` from the server."""
         target = moniker or self._subscribed_moniker
@@ -248,9 +252,14 @@ class BedMessageServiceClient:
                 "messages": [],
             }
         try:
-            reply = await self._send_authed(
-                {"type": "message_list_pending", "moniker": target}
-            )
+            request: Dict[str, Any] = {
+                "type": "message_list_pending",
+                "moniker": target,
+                "limit": int(limit),
+            }
+            if before is not None:
+                request["before"] = before
+            reply = await self._send_authed(request)
         except BedUnavailable as e:
             return {
                 "ok": False,
@@ -259,6 +268,28 @@ class BedMessageServiceClient:
                 "messages": [],
             }
         return reply
+
+    async def commit(
+        self, *, moniker: str, batch_id: str, operations: list
+    ) -> Dict[str, Any]:
+        """Atomically commit a staged inbox batch through Bed."""
+        if not moniker or not isinstance(moniker, str):
+            return {"ok": False, "code": "missing_moniker", "message": "moniker is required"}
+        if not batch_id or not isinstance(batch_id, str):
+            return {"ok": False, "code": "invalid_batch", "message": "batch_id is required"}
+        if not isinstance(operations, list) or not operations:
+            return {"ok": False, "code": "invalid_batch", "message": "operations are required"}
+        try:
+            return await self._send_authed(
+                {
+                    "type": "message_commit",
+                    "moniker": moniker,
+                    "batch_id": batch_id,
+                    "operations": operations,
+                }
+            )
+        except BedUnavailable as exc:
+            return {"ok": False, "code": "bed_unavailable", "message": str(exc)}
 
     async def send_message(
         self,

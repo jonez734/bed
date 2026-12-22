@@ -80,6 +80,15 @@ def test_install_runs_send_function():
     assert src.index('"bed_message_read_functions.sql"') < src.index('"bed_message_send.sql"') < src.index('"bed_service_grants.sql"')
 
 
+def test_send_function_granted_to_runtime_login_after_role_migration():
+    text = _text()
+    assert re.search(
+        r"GRANT\s+EXECUTE\s+ON\s+FUNCTION\s+engine\.bed_message_send\(.*?\)\s+TO\s+bed_zoid6",
+        text,
+        re.IGNORECASE | re.DOTALL,
+    )
+
+
 def test_blocked_recipients_are_dropped_in_sql():
     text = _text()
     assert re.search(r"FROM\s+engine\.__message_block", text, re.IGNORECASE)

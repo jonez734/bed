@@ -10,7 +10,7 @@ import gc
 import os
 import warnings
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -108,7 +108,7 @@ def test_message_reconnect_closes_its_connection(tmp_path):
     fake = FakeConn(OK_REPLY)
     args = _args(tmp_path)
     with warnings.catch_warnings(record=True) as rec, \
-         patch("bed.client.get_bed_connection", return_value=fake), \
+         patch("bed.client.singleton.get_bed_connection", return_value=fake), \
          patch.object(msg_tool, "_token", create=True):
         warnings.simplefilter("always")
         msg_tool._authenticate_ws(args)

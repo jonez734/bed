@@ -67,6 +67,16 @@ def test_old_four_argument_overload_is_dropped():
     )
 
 
+def test_old_five_argument_return_shape_is_dropped_before_reply_metadata_change():
+    text = _text()
+    assert re.search(
+        r"DROP\s+FUNCTION\s+IF\s+EXISTS\s+engine\.bed_list_pending_page\s*\(\s*citext\s*,\s*int\s*,\s*timestamptz\s*,\s*bigint\s*,\s*int\s*\)",
+        text,
+        re.IGNORECASE,
+    )
+    assert re.search(r"reply_required\s+boolean.*?reply_options\s+jsonb", text, re.I | re.S)
+
+
 def test_functions_read_only_no_writes():
     text = _text()
     assert not re.search(r"\b(INSERT|UPDATE|DELETE|TRUNCATE)\b", text, re.IGNORECASE)
@@ -78,6 +88,8 @@ def test_execute_granted_to_bed_and_revoked_from_public():
     assert re.search(r"REVOKE\s+ALL\s+ON\s+FUNCTION\s+engine\.bed_count_unread\(.*\)\s+FROM\s+PUBLIC", text, re.IGNORECASE | re.DOTALL)
     assert re.search(r"GRANT\s+EXECUTE\s+ON\s+FUNCTION\s+engine\.bed_list_pending_page\(.*\)\s+TO\s+bed", text, re.IGNORECASE | re.DOTALL)
     assert re.search(r"GRANT\s+EXECUTE\s+ON\s+FUNCTION\s+engine\.bed_count_unread\(.*\)\s+TO\s+bed", text, re.IGNORECASE | re.DOTALL)
+    assert re.search(r"GRANT\s+EXECUTE\s+ON\s+FUNCTION\s+engine\.bed_list_pending_page\(.*\)\s+TO\s+bed_zoid6", text, re.IGNORECASE | re.DOTALL)
+    assert re.search(r"GRANT\s+EXECUTE\s+ON\s+FUNCTION\s+engine\.bed_count_unread\(.*\)\s+TO\s+bed_zoid6", text, re.IGNORECASE | re.DOTALL)
 
 
 def test_owned_by_zoid6():

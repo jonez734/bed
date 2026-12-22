@@ -7,7 +7,7 @@ Per-service specifications for `bed` (BBS Engine Daemon).
 | Spec | Service | Wire types |
 |---|---|---|
 | [`auth.md`](auth.md) | `AuthService` | `auth`, `reconnect`, `auth_refresh`, `auth_revoke`. Wire-protocol details: [`../handbook/BED_AUTH.md`](../handbook/BED_AUTH.md). |
-| [`message.md`](message.md) | `MessageService` | `message_subscribe`, `message_unsubscribe`, `message_list_pending`; server-push `message`. |
+| [`message.md`](message.md) | `MessageService` | `message_subscribe`, `message_unsubscribe`, `message_list_pending`, `message_commit`; server-push `message`. |
 | [`bank.md`](bank.md) | `BankService` | `bank_balance`, `bank_add`, `bank_remove`, `bank_history`. |
 | [`ping.md`](ping.md) | `PingService` | `ping` → `pong{name, version, timestamp}`. |
 

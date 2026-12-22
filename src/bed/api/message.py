@@ -9,9 +9,11 @@
 #   Request:  {"type": "message_subscribe",    "moniker": "<user>"}
 #             {"type": "message_unsubscribe",  "moniker": "<user>"}
 #             {"type": "message_list_pending", "moniker": "<user>"}
+#             {"type": "message_commit", "moniker": "<user>", "batch_id": "<id>", "operations": [...]}
 #   Response: {"type": "message_subscribe_result",    "moniker": ..., "ok": true}
 #             {"type": "message_unsubscribe_result",  "moniker": ..., "ok": true}
 #             {"type": "message_list_pending_result", "moniker": ..., "messages": [...]}
+#             {"type": "message_commit_result", "batch_id": ..., "results": [...]}
 #   Push:     {"type": "message", "channel": "engine_message_recipient",
 #              "message_id": N, "recipient_id": N, "status": ...,
 #              "urgency": "...", "datestamp": "...",
@@ -19,13 +21,14 @@
 #   Channel:  {"type": "channel_subscribe" | "channel_unsubscribe" | "channel_mute" | "channel_unmute",
 #              "channel": "<name>"}  -> "<type>_result" with ok, channel, changed
 #   Reply:    {"type": "message_reply", "message_id": N, "text": "..."}  -> "message_reply_result"
+#   Commit:   authenticated atomic batch for status, send, reply, and sysop operations.
 #   The push carries the notify's channel, so a muted channel is skipped by the live push only.
 #
 # Authentication / authorization:
 #   Every handler delegates its per-op policy decision to
 #   ``bbsengine6.message.access(args, op, session=live_state,
 #   message=msg)``. The bbsengine6.message package owns the op
-#   vocabulary ("subscribe", "unsubscribe", "list_pending") and the
+#   vocabulary (including "subscribe", "list_pending", and "commit") and the
 #   per-op policy; this module is the bed-side consumer, parallel to
 #   bed/api/bank.py for bank and bed/api/auth.py for auth.
 #
@@ -75,7 +78,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import Any, Dict, Optional, Tuple
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
 
 try:
     import psycopg
@@ -83,9 +87,14 @@ except ImportError:
     psycopg = None  # type: ignore[assignment]
 
 from bbsengine6 import io
-from bbsengine6.database import make_dsn
+from bbsengine6.database import (
+    DatabaseConfigurationError,
+    DatabaseConnectionError,
+    make_dsn,
+    require_database_name,
+)
 from bbsengine6.message import access as _message_access
-from bbsengine6.message import get_pending_messages
+from bbsengine6.message import get_pending_messages  # noqa: F401 - compatibility patch seam
 from bbsengine6.message import get_pending_page
 
 from .auth import TokenError, _decode_token
@@ -108,6 +117,12 @@ logger = logging.getLogger(__name__)
 
 
 NOTIFY_CHANNEL = "engine_message_recipient"
+
+
+def _wire_timestamp(value: Any) -> Any:
+    """Convert PostgreSQL datetime values to the ISO strings the wire uses."""
+    isoformat = getattr(value, "isoformat", None)
+    return isoformat() if callable(isoformat) else value
 
 
 CODE_MISSING_MONIKER = "missing_moniker"
@@ -143,6 +158,7 @@ _TYPE_TO_OP: Dict[str, str] = {
     "message_list_pending": "list_pending",
     "message_send": "send",
     "message_reply": "reply",
+    "message_commit": "commit",
     "channel_subscribe": "channel_subscribe",
     "channel_unsubscribe": "channel_unsubscribe",
     "channel_mute": "channel_mute",
@@ -611,7 +627,15 @@ class MessageService(BaseService):
             logger.error("MessageService: psycopg not installed; listener disabled")
             return
 
-        dsn = make_dsn(self.args)
+        try:
+            dbname = require_database_name(
+                self.args, setting="Bed message-service database"
+            )
+        except DatabaseConfigurationError as exc:
+            logger.error("MessageService: %s", exc)
+            return
+
+        dsn = make_dsn(self.args, dbname=dbname)
         backoff = 1.0
         while not self._stop_event.is_set():
             try:
@@ -633,7 +657,9 @@ class MessageService(BaseService):
                 raise
             except (psycopg.Error, OSError) as e:
                 logger.warning(
-                    "MessageService: listener error (will retry in %.1fs): %s",
+                    "MessageService: listener error for database %r "
+                    "(will retry in %.1fs): %s",
+                    dbname,
                     backoff,
                     e,
                 )
@@ -790,6 +816,21 @@ class MessageService(BaseService):
             }
         moniker = (message.get("moniker") or "").strip()
 
+        try:
+            dbname = require_database_name(
+                self.args, setting="Bed inbox database"
+            )
+        except DatabaseConfigurationError as e:
+            logger.error("MessageService: %s", e)
+            return {
+                "type": "message_list_pending_result",
+                "ok": False,
+                "code": "database_not_configured",
+                "message": str(e),
+                "messages": [],
+                "recoverable": False,
+            }
+
         # Pagination: ``limit`` is clamped by bbsengine6 (1..PENDING_PAGE_MAX).
         # ``before`` is the cursor from a previous page's ``next_cursor``,
         # a ``[datestamp, id]`` pair. A malformed cursor is a client error.
@@ -813,10 +854,75 @@ class MessageService(BaseService):
                     "messages": [],
                     "recoverable": True,
                 }
-            before = (raw_before[0], raw_before[1])
+            raw_stamp = raw_before[0]
+            if isinstance(raw_stamp, datetime):
+                before_stamp = raw_stamp
+            elif isinstance(raw_stamp, str):
+                try:
+                    before_stamp = datetime.fromisoformat(
+                        raw_stamp.replace("Z", "+00:00")
+                    )
+                except ValueError:
+                    return {
+                        "type": "message_list_pending_result",
+                        "ok": False,
+                        "code": "invalid_cursor",
+                        "message": "before datestamp must be an ISO timestamp",
+                        "messages": [],
+                        "recoverable": True,
+                    }
+            else:
+                return {
+                    "type": "message_list_pending_result",
+                    "ok": False,
+                    "code": "invalid_cursor",
+                    "message": "before datestamp must be an ISO timestamp",
+                    "messages": [],
+                    "recoverable": True,
+                }
+            before = (before_stamp, raw_before[1])
+
+        # A previous Save may have committed the reply row but lost its
+        # post-commit handler (for example, the Bed process restarted). Claim
+        # and retry pending outbox work when the member opens/refreshes the
+        # inbox; the SQL row claim prevents concurrent duplicate dispatch.
+        try:
+            from bed.store.token_store import token_hash
+
+            token = message.get("token") or getattr(state, "auth_service_token", None) or ""
+            if isinstance(token, str) and token.strip():
+                self._dispatch_commit_outbox(token_hash(token))
+        except Exception:
+            logger.exception("MessageService: could not retry pending reply handlers")
 
         try:
-            messages = get_pending_page(moniker, limit=limit, before=before)
+            messages = get_pending_page(
+                moniker,
+                limit=limit,
+                before=before,
+                database=dbname,
+                connection_args=self.args,
+            )
+        except DatabaseConfigurationError as e:
+            logger.error("MessageService: pending inbox DB configuration: %s", e)
+            return {
+                "type": "message_list_pending_result",
+                "ok": False,
+                "code": "database_not_configured",
+                "message": str(e),
+                "messages": [],
+                "recoverable": False,
+            }
+        except DatabaseConnectionError as e:
+            logger.error("MessageService: pending inbox DB connection failed: %s", e)
+            return {
+                "type": "message_list_pending_result",
+                "ok": False,
+                "code": "database_unavailable",
+                "message": str(e),
+                "messages": [],
+                "recoverable": True,
+            }
         except Exception as e:
             io.echo_traceback("bed.api.message._handle_list_pending:")
             return {
@@ -827,15 +933,23 @@ class MessageService(BaseService):
                 "messages": [],
             }
 
+        wire_messages = []
+        for item in messages:
+            row = dict(item)
+            for key in ("datestamp", "datedelivered", "dateread"):
+                if key in row:
+                    row[key] = _wire_timestamp(row[key])
+            wire_messages.append(row)
+
         next_cursor = None
-        if messages and len(messages) >= max(1, min(limit, 100)):
-            last = messages[-1]
-            next_cursor = [str(last["datestamp"]), last["id"]]
+        if wire_messages and len(wire_messages) >= max(1, min(limit, 100)):
+            last = wire_messages[-1]
+            next_cursor = [last["datestamp"], last["id"]]
         return {
             "type": "message_list_pending_result",
             "ok": True,
             "moniker": moniker,
-            "messages": messages,
+            "messages": wire_messages,
             "next_cursor": next_cursor,
         }
 
@@ -1003,6 +1117,154 @@ class MessageService(BaseService):
         }
 
 
+    async def _handle_commit(
+        self, websocket: Any, message: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Apply a staged message batch atomically through the Bed-owned SQL API."""
+        state, err = self._check_access(websocket, "commit", message)
+        if err is not None:
+            return {
+                "type": "message_commit_result",
+                "ok": False,
+                "code": err.get("code"),
+                "message": err.get("message"),
+                "recoverable": err.get("recoverable", False),
+            }
+        batch_id = (message.get("batch_id") or "").strip()
+        operations = message.get("operations")
+        if not batch_id or not isinstance(operations, list) or not operations:
+            return {
+                "type": "message_commit_result",
+                "ok": False,
+                "code": "invalid_batch",
+                "message": "batch_id and a non-empty operations list are required",
+                "recoverable": True,
+            }
+        if len(operations) > 100:
+            return {
+                "type": "message_commit_result",
+                "ok": False,
+                "code": "batch_too_large",
+                "message": "a message batch may contain at most 100 operations",
+                "recoverable": True,
+            }
+
+        from bed.store.token_store import token_hash
+
+        token = message.get("token") or getattr(state, "auth_service_token", None) or ""
+        if not token:
+            return {
+                "type": "message_commit_result",
+                "ok": False,
+                "code": "not_authenticated",
+                "message": "a live Bed token is required",
+                "recoverable": False,
+            }
+
+        digest = token_hash(token)
+        try:
+            from bbsengine6.message.reply import reply_max_length
+
+            with self._message_conn() as conn, conn.cursor() as cur:
+                cur.execute(
+                    "SELECT engine.bed_message_commit(%s, %s, %s::jsonb, %s)",
+                    (digest, batch_id, json.dumps(operations), reply_max_length()),
+                )
+                result = cur.fetchone()[0]
+        except Exception as exc:
+            io.echo_traceback("bed.api.message._handle_commit:")
+            detail = str(exc)
+            prefix = "message_commit:"
+            code = detail.split(prefix, 1)[1].strip().split()[0] if prefix in detail else CODE_DATABASE_ERROR
+            return {
+                "type": "message_commit_result",
+                "ok": False,
+                "code": code or CODE_DATABASE_ERROR,
+                "message": detail,
+                "recoverable": code in {"invalid_choice", "reply_too_long", "forbidden"},
+            }
+
+        if not isinstance(result, dict) or result.get("ok") is not True:
+            return {
+                "type": "message_commit_result",
+                "ok": False,
+                "code": "invalid_commit_result",
+                "message": "the message commit function returned an invalid result",
+                "recoverable": False,
+            }
+        handler_errors = self._dispatch_commit_outbox(digest)
+        return {
+            "type": "message_commit_result",
+            **result,
+            "handler_errors": handler_errors,
+        }
+
+    def _dispatch_commit_outbox(
+        self, token_digest: bytes, batch_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """Run claimed reply handlers while holding the outbox row transaction."""
+        errors: List[Dict[str, Any]] = []
+        from bbsengine6.message.reply import get_reply_handler
+
+        try:
+            # Keep the transaction open until the handlers and finish writes
+            # complete. bed_message_commit_outbox_get updates claim_token under
+            # a row lock; concurrent requests skip claimed rows. Commit clears
+            # the claim, while rollback/connection loss restores it as pending.
+            with self._message_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT engine.bed_message_commit_outbox_get(%s, %s)",
+                        (token_digest, batch_id),
+                    )
+                    rows = cur.fetchone()[0] or []
+
+                for row in rows:
+                    op_index = int(row["op_index"])
+                    row_batch_id = row.get("batch_id") or batch_id
+                    claim_token = row.get("claim_token") or ""
+                    payload = row.get("payload") or {}
+                    error = None
+                    try:
+                        handler = get_reply_handler(row.get("handler_name"))
+                        if handler is None:
+                            raise RuntimeError(
+                                f"reply handler {row.get('handler_name')!r} is not registered"
+                            )
+                        handler(
+                            self.args,
+                            {
+                                "id": payload.get("parent_message_id"),
+                                "commit_batch_id": row_batch_id,
+                                "commit_op_index": op_index,
+                            },
+                            payload.get("replier"),
+                            payload.get("choice"),
+                            payload.get("body", ""),
+                            payload.get("reason", "no_match"),
+                        )
+                    except Exception as exc:
+                        error = str(exc)
+                        logger.exception("MessageService: post-commit reply handler failed")
+                        errors.append(
+                            {"op_index": op_index, "code": "reply_handler_failed", "message": error}
+                        )
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "SELECT engine.bed_message_commit_outbox_finish(%s, %s, %s, %s, %s)",
+                            (token_digest, row_batch_id, op_index, claim_token, error),
+                        )
+                        finished = cur.fetchone()[0]
+                    if not finished:
+                        errors.append(
+                            {"op_index": op_index, "code": "outbox_claim_lost"}
+                        )
+        except Exception:
+            logger.exception("MessageService: could not drain reply handler outbox")
+            errors.append({"code": "outbox_unavailable"})
+        return errors
+
+
     def _channel_request(self, websocket, message, kind, action):
         """Shared body for the four channel ops. The member is always the session member; a wire name is never used."""
         state, err = self._check_access(websocket, kind, message)
@@ -1054,6 +1316,7 @@ _OP_TO_HANDLER = {
     "list_pending": MessageService._handle_list_pending,
     "send": MessageService._handle_send,
     "reply": MessageService._handle_reply,
+    "commit": MessageService._handle_commit,
     "channel_subscribe": MessageService._handle_channel_subscribe,
     "channel_unsubscribe": MessageService._handle_channel_unsubscribe,
     "channel_mute": MessageService._handle_channel_mute,

@@ -491,7 +491,7 @@ bed/
 
 ## Console scripts
 
-`pip install .` registers six entry points:
+`pip install .` registers these entry points:
 
 | Script         | Module                  | Purpose | Spec |
 |----------------|-------------------------|---------|------|
@@ -499,7 +499,7 @@ bed/
 | `bed-startup`  | `bed.startup:main`      | standalone database bootstrap | `SPEC.md` |
 | `auth`         | `bed.tools.auth:main`   | standalone auth CLI (login, reconnect, refresh, revoke) | `specs/auth.md` |
 | `bank`         | `bed.tools.bank:main`   | standalone bank CLI (balance, add, remove, history, transfer) | `specs/bank.md` |
-| `message`      | `bed.tools.message:main` | standalone message CLI (subscribe, pending, send, mark read/delivered, watch) | `specs/message.md` |
+| `message`      | `bed.tools.message:main` | message operations plus `message inbox` (shared with Lettered Olive) | `specs/message.md` |
 | `ping`         | `bed.tools.ping:main`   | smoke-test WebSocket + identity probe | `specs/ping.md` |
 
 ## Tests

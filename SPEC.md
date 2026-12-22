@@ -110,7 +110,7 @@ Dependency direction: `games` → `bed` → `bbsengine6`.
 |---|---|---|
 | `PingService` | `specs/ping.md` | `ping` → `pong{name, version, timestamp}` |
 | `AuthService` | `specs/auth.md` + `handbook/BED_AUTH.md` | `auth`, `reconnect`, `auth_refresh`, `auth_revoke` |
-| `MessageService` | `specs/message.md` | `message_subscribe`, `message_unsubscribe`, `message_list_pending`; server-push `message` |
+| `MessageService` | `specs/message.md` | `message_subscribe`, `message_unsubscribe`, `message_list_pending`, `message_commit`; server-push `message` |
 | `BankService` | `specs/bank.md` | `bank_balance`, `bank_add`, `bank_remove`, `bank_history` |
 
 ## 4. Planned services (v1.2+)

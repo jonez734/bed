@@ -76,16 +76,16 @@ process-local cache that the bed client's recv loop keeps current.
 - DB layer: the `engine.__message_recipient` table, the
   `__message_recipient_notify()` trigger function, and the
   `engine_message_recipient` NOTIFY channel.
-- Wire protocol: three client message types (`message_subscribe`,
-  `message_unsubscribe`, `message_list_pending`) and the server-push
-  `message` envelope.
+- Wire protocol: client message types (`message_subscribe`,
+  `message_unsubscribe`, `message_list_pending`, `message_commit`) and the
+  server-push `message` envelope.
 - Authorization: the five-gate flow that runs on every op
   (session, wire token, session token, shape, `bbsengine6.message.access()`).
 - Server runtime: `MessageService` lifecycle (`start_listener` /
   `stop_listener`), the `_listen_loop` reconnect/backoff, the
   per-moniker subscription map, and the dispatch path.
-- Client runtime: `BedMessageServiceClient` (subscribe / unsubscribe
-  / list_pending) and the `BedConnection` push-handler integration.
+- Client runtime: `BedMessageServiceClient` (subscribe / unsubscribe /
+  list_pending / commit) and the `BedConnection` push-handler integration.
 - Local cache: `bbsengine6.message.{get,set,bump,clear}_local_unread_count`.
 - Configuration: `bed.json` `message_service` section + the
   `--no-message-service` CLI flag.
@@ -267,9 +267,11 @@ Response:
 {"type": "message_list_pending", "moniker": "alice"}
 ```
 
-Server fetches via `bbsengine6.message.get_pending_messages(moniker,
-limit=100)` and returns up to 100 rows ordered by `m.datestamp DESC`,
-filtering `r.status IN ('pending', 'delivered')`.
+Server fetches a keyset page via `bbsengine6.message.get_pending_page()` and
+the Bed-owned `engine.bed_list_pending_page` function. Rows are ordered by
+`m.datestamp DESC, m.id DESC` and filtered to `r.status IN ('pending',
+'delivered')`. The request may supply `limit` and a `before` cursor; the
+response returns `next_cursor` when more rows are available.
 
 Response:
 
@@ -298,9 +300,70 @@ Each `messages[]` row is the dict shape produced by
   "datestamp": "2026-08-15T18:31:02+00:00",
   "status": "pending",
   "datedelivered": null,
-  "dateread": null
+ "dateread": null,
+ "reply_required": false,
+ "reply_options": []
 }
 ```
+
+#### 3.1.4 `message_commit`
+
+The inbox keeps all local changes in memory. On Save it sends one bounded
+batch; Bed verifies the live token and asks `bbsengine6.message.access()` to
+authorize each operation before calling the Bed-owned
+`engine.bed_message_commit` SECURITY DEFINER function.
+
+```json
+{
+  "type": "message_commit",
+  "batch_id": "stable-client-generated-id",
+  "operations": [
+    {"op": "mark_read", "message_id": 123},
+    {"op": "send", "recipients": ["bob"], "content": "hello",
+     "channel": "member:direct", "urgency": "ROUTINE"},
+    {"op": "reply", "message_id": 456, "text": "yes"},
+    {"op": "expunge", "message_id": 789},
+    {"op": "register_type", "type_name": "notice",
+     "description": "Notice", "rate_limit_per_hour": 4,
+     "requires_approval": false}
+  ]
+}
+```
+
+Supported operations are `mark_read`, `mark_delivered`, `send`, `reply`,
+`expunge`, and `register_type`. A batch has 1–100 operations. Member status
+changes target the authenticated member unless the caller is a sysop; expunge
+and type registration are sysop-only. The SQL function checks the token again
+and derives actor/sysop status from the stored token, never from client fields.
+The Bed installer grants execute directly to both `bed` and the production
+`bed_zoid6` `NOINHERIT` login, so reinstalling these functions after zoid6's
+privilege-copy migration does not leave the runtime login stale.
+
+All database operations and the idempotency result commit in one transaction.
+Any invalid or unauthorized operation rolls back the complete batch. Reusing
+the same `(actor, batch_id)` with the same JSON operations returns the original
+result without duplicating sends or replies; reusing the key with a different
+payload is refused as `idempotency_key_reused`. A reply with a registered
+application handler writes an outbox row in the same transaction. Bed claims
+each row by updating its claim token under `FOR UPDATE SKIP LOCKED`, then holds
+that transaction while dispatching and finishing the handler. Concurrent inbox
+reads skip the claimed row; rollback releases it for retry. Unfinished rows are
+retried on a later commit or inbox list. Handlers receive a stable batch/op identifier and must
+make external effects idempotent: a process crash after a handler runs but
+before its completion is recorded can cause a retry. Completed outbox payloads
+are cleared.
+
+Response:
+
+```json
+{"type": "message_commit_result", "ok": true, "batch_id": "...",
+ "replayed": false, "results": [{"op": "mark_read", "ok": true}],
+ "handler_errors": []}
+```
+
+On failure the response has `ok: false`, a `code`, and no partial operation
+results. The client keeps its staged working set so it can be corrected or
+retried.
 
 ### 3.2 Server-push envelope
 
@@ -1315,14 +1378,14 @@ pip install .
 
 | Script    | Module                    | Purpose                                       |
 |-----------|---------------------------|-----------------------------------------------|
-| `message` | `bed.tools.message:main`  | subscribe / pending / send / mark_read / mark_delivered / watch |
+| `message` | `bed.tools.message:main`  | subscribe / pending / send / mark_read / mark_delivered / watch / inbox |
 
 File: `bed/src/bed/tools/message.py`.
 
 ### 14.2 Subcommand vocabulary
 
-The CLI exposes seven subcommands. Each is mapped to a backend
-through `_BED_ONLY_SUBCMDS` and `_DIRECT_ONLY_SUBCMDS`
+The CLI exposes eight subcommands, including `inbox`. Each is mapped
+to a backend through `_BED_ONLY_SUBCMDS` and `_DIRECT_ONLY_SUBCMDS`
 (`message.py:79-80`):
 
 | Subcommand       | Backend  | Auth required | Handler                         |
@@ -1330,18 +1393,21 @@ through `_BED_ONLY_SUBCMDS` and `_DIRECT_ONLY_SUBCMDS`
 | `subscribe`      | `bed`    | yes           | `message_subscribe`             |
 | `unsubscribe`    | `bed`    | yes           | `message_unsubscribe`           |
 | `watch`          | `bed`    | yes           | `message_watch`                 |
+| `inbox`          | `bed`    | yes           | shared `bbsengine6.message.inbox` |
 | `pending`        | either   | yes (bed)     | `message_pending`               |
-| `send`           | direct   | no            | `message_send`                  |
+| `send`           | either   | yes (bed)     | `message_send`                  |
 | `mark_read`      | direct   | no            | `message_mark_read`             |
 | `mark_delivered` | direct   | no            | `message_mark_delivered`        |
 
-Two subcommands straddle the line:
+Several operations support both backends:
 
 - `pending` works on either backend: in `bed` mode it calls the
   WS handler (the live view from the server); in `direct` mode it
   calls `bbsengine6.message.get_pending_messages(moniker)` against
   the local DB. Both return the same shape.
-- The DB-only subcommands (`send` / `mark_read` / `mark_delivered`)
+- `send` goes through Bed's authenticated `message_send` wire operation in
+  `bed` mode and uses the local database in `direct` mode.
+- The DB-only subcommands (`mark_read` / `mark_delivered`)
   are forced to `direct` mode regardless of the operator's flags
   (see 14.4).
 
@@ -1362,22 +1428,17 @@ any subcommand work:
 4. Run `_backend_guard(args, sub)` to reject subcommands the chosen
    backend cannot service (e.g. `subscribe` in `direct` mode).
 5. If the backend is `"bed"` and the subcommand needs a session
-   (`subscribe` / `unsubscribe` / `watch` / `pending`), call
-   `_authenticate_ws(args)` to bind the token to the WS via
-   `auth reconnect`.
+    (`subscribe` / `unsubscribe` / `watch` / `pending` / `inbox`), call
+    `_authenticate_ws(args)` to reuse a valid token or prompt for Bed auth.
 6. Resolve the actor moniker via `_resolve_moniker(args)`
    (precedence: `--moniker` > claim-derived > `member.getcurrentmoniker`).
 7. Dispatch to the subcommand handler.
 
 ### 14.4 DB-only subcommands are forced to direct mode
 
-`send`, `mark_read`, and `mark_delivered` are DB-only: bed's
-`MessageService` registers only `message_subscribe` /
-`message_unsubscribe` / `message_list_pending` (Section 3.1), so
-routing these ops through the WS would always 404. New messages flow
-through the local DB and surface to bed via the
-`engine_message_recipient` NOTIFY trigger, so there is no
-server-side wire handler for them.
+`mark_read` and `mark_delivered` are DB-only; Bed has no wire operations for
+those status changes. `send` is supported through Bed's authenticated
+`message_send` operation and can also use direct mode.
 
 Previously the CLI required `--direct` to route them through the
 local DB. With the bed daemon unreachable (no `--direct` set),
@@ -1393,11 +1454,9 @@ if sub in _DIRECT_ONLY_SUBCMDS:
 ```
 
 Forcing `args.direct = True` before `select_backend` runs means
-the bed probe is skipped entirely, the operator never has to pass
-`--direct`, and the "bed unreachable; rerun with --direct" exit no
-longer fires for these subcommands. The `_backend_guard` rejection
-of direct subcommands in `bed` mode becomes unreachable for these
-three subs (kept as a defensive no-op).
+the bed probe is skipped entirely for status updates. The `_backend_guard`
+rejection of these direct-only subcommands in `bed` mode becomes unreachable
+(kept as a defensive no-op).
 
 `_DIRECT_ONLY_SUBCMDS` (`message.py:80`) is the single source of
 truth for which subcommands force direct mode. Adding a new
@@ -1465,19 +1524,14 @@ In `bed` mode the CLI drives the same auth flow the server expects:
 1. `_token.ensure_token_file_arg(args)` fills `args.token_file`
    with the XDG / `/tmp/bed-<uid>` default when the operator didn't
    pass `--token-file`.
-2. `_token.read_token_file(args.token_file)` reads the bearer
-   token. Missing or empty → `_MISSING_TOKEN_HINT` error and a
-   non-zero exit.
-3. `BedAuthServiceClient(get_bed_connection(args)).reconnect(token)`
-   rebinds the token to the WS. On success, the claim-derived
-   `moniker` / `is_sysop` are stashed on `args` (so `_check_access`
-   can use them).
-4. If the server rotated the token (reply.token differs from the
-   input), write the rotated token back to the file at mode 0600 so
-   subsequent runs pick it up.
-5. The same token is sent on every subsequent WS call
-   (`BedMessageServiceClient.subscribe` /
-   `BedMessageServiceClient.list_pending`).
+2. Read the stored token and ask Bed to reconnect it. On success, the
+   claim-derived `moniker` / `is_sysop` are stashed on `args` and any rotated
+   token is stored back at mode 0600.
+3. If the token is absent or Bed rejects it, prompt with Bed's shared
+   authenticator, store the new token, then reconnect to obtain its claims.
+   A Bed outage is reported without retrying a password prompt.
+4. Send the validated token on every subsequent WebSocket call. This flow is
+   used by all Bed-backed `message` subcommands, including `inbox`.
 
 In `direct` mode no token is required; the actor moniker is
 resolved from `--moniker` or the local DB.
@@ -1515,6 +1569,8 @@ resolved from `--moniker` or the local DB.
   pushes until interrupted. Prints `msg #<id>  [URGENCY]  status=...
   to=...` per envelope. On exit (Ctrl-C / EOF / disconnect)
   unsubscribes the WS binding and prints `"stopped watching"`.
+- `message_inbox` — runs the shared staged inbox from
+  `bbsengine6.message.inbox`; all writes are saved as one atomic batch.
 
 ### 14.9 Why two backends
 

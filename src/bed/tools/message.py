@@ -42,7 +42,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import sys
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
@@ -80,7 +79,7 @@ _WS_OP: Dict[str, str] = {
 # forced to ``direct`` mode in :func:`main_with_args` regardless of
 # whether the operator passed ``--direct``; bed has no handler for
 # them, so routing through the daemon would just fail.
-_BED_ONLY_SUBCMDS = {"subscribe", "unsubscribe", "watch"}
+_BED_ONLY_SUBCMDS = {"subscribe", "unsubscribe", "watch", "inbox"}
 # ``send`` is no longer direct-only: in bed mode it goes through the daemon's message_send verb.
 # ``--direct`` still stores through the local database.
 _DIRECT_ONLY_SUBCMDS = {"mark_read", "mark_delivered"}
@@ -214,6 +213,11 @@ def buildargs(parentparser: argparse.ArgumentParser) -> None:
         "watch",
         parents=[common],
         help="Subscribe and tail live pushes until interrupted",
+    )
+    sub.add_parser(
+        "inbox",
+        parents=[common],
+        help="Open the shared staged inbox",
     )
 
 
@@ -387,92 +391,15 @@ def _resolve_moniker(args: Any) -> str | None:
     return moniker
 
 
-_MISSING_TOKEN_HINT = (
-    "no bearer token found at {path}; run 'bed auth login' first "
-    "(or pass --token-file <path>)"
-)
-
-
 def _authenticate_ws(args: Any) -> bool:
-    """Bind a session to the bed WebSocket using the saved token.
+    """Reuse a valid token or prompt with Bed's shared authenticator."""
+    from bbsengine6.message.cli import _authenticate_cli
 
-    Reads the token from ``args.token_file`` (filled in by
-    :func:`_token.ensure_token_file_arg` if absent). When the file
-    is missing or empty, prints the standard "no bearer token"
-    hint and returns False; the caller exits non-zero.
-
-    On a successful ``auth reconnect`` reply, stashes the
-    claim-derived ``moniker`` / ``is_sysop`` on ``args`` so the
-    local ``_check_access`` mirrors the server's claim-derived
-    path. If the server rotated the token (reply.token differs
-    from the input), writes the rotated token back to the file so
-    subsequent runs (and other tools) pick it up.
-
-    Returns True on success, False on any soft failure (missing
-    token, bad credentials, token revoked / expired / invalid /
-    instance-mismatch, or transport failure).
-    """
-    _token.ensure_token_file_arg(args)
-    token = _token.read_token_file(args.token_file)
-    if not token:
-        io.echo(
-            _MISSING_TOKEN_HINT.format(path=args.token_file),
-            level="error",
-        )
+    authenticated = _authenticate_cli(args, program="message")
+    if authenticated is None:
         return False
-
-    from bed.client import get_bed_connection
-    from bed.client.authservice import BedAuthServiceClient
-
-    client = BedAuthServiceClient(get_bed_connection(args))
-    reply = run_with_connection(client._conn, lambda: client.reconnect(token))
-
-    if not reply.get("ok"):
-        code = reply.get("code") or "unknown"
-        message = reply.get("message") or ""
-        if code in (
-            "not_authenticated",
-            "token_invalid",
-            "token_revoked",
-            "token_expired",
-            "bed_instance_mismatch",
-        ):
-            io.echo(
-                _MISSING_TOKEN_HINT.format(path=args.token_file)
-                + f" (server said {code}: {message})",
-                level="error",
-            )
-        else:
-            io.echo(f"{code}: {message}".rstrip(), level="error")
-        return False
-
-    args._session_moniker = reply.get("moniker", "") or ""
-    args._session_is_sysop = bool(reply.get("is_sysop", False))
-    rotated_token = (reply.get("token") or "").strip()
-    if rotated_token and rotated_token != token:
-        try:
-            _token._ensure_parent_dir(args.token_file, mode=0o700)
-            _token.check_token_file_perms(args.token_file)
-        except (OSError, PermissionError) as e:
-            io.echo(
-                f"could not refresh token file {args.token_file}: {e}",
-                level="error",
-            )
-            return False
-        try:
-            with open(args.token_file, "w", encoding="utf-8") as f:
-                f.write(rotated_token + "\n")
-            try:
-                os.chmod(args.token_file, 0o600)
-            except OSError:
-                pass
-        except OSError as e:
-            io.echo(
-                f"could not refresh token file {args.token_file}: {e}",
-                level="error",
-            )
-            return False
-    args._resolved_token = rotated_token or token
+    _moniker, token, _is_sysop = authenticated
+    args._resolved_token = token
     return True
 
 
@@ -496,9 +423,16 @@ class _BedMessageFacade:
     def __init__(self, args: Any) -> None:
         from bed.client import get_bed_connection
         from bed.client.messageservice import BedMessageServiceClient
+        from bed.tools import _token
 
+        token = getattr(args, "_bed_token", "") or _token.read_token_file(
+            getattr(args, "token_file", None)
+        ) or ""
         self._client = BedMessageServiceClient(
-            get_bed_connection(args)
+            get_bed_connection(args),
+            token=token,
+            token_file=getattr(args, "token_file", None),
+            owner=False,
         )
         self._conn = get_bed_connection(args)
 
@@ -668,7 +602,7 @@ def _bed_send_client(args: Any) -> Any:
     from bed.client import get_bed_connection
     from bed.client.messageservice import BedMessageServiceClient
 
-    token = _token.read_token_file(getattr(args, "token_file", None)) or ""
+    token = getattr(args, "_bed_token", "") or _token.read_token_file(getattr(args, "token_file", None)) or ""
     return BedMessageServiceClient(
         get_bed_connection(args),
         token=token,
@@ -876,6 +810,14 @@ def message_show(args: Any, moniker: str, **kwargs: Any) -> bool:
     return False
 
 
+def message_inbox(args: Any, moniker: str, **kwargs: Any) -> bool:
+    """Open bbsengine6's shared staged inbox from ``message inbox``."""
+    from bbsengine6.message.cli import run_inbox_cli
+
+    actor = getattr(args, "_session_moniker", None) or moniker
+    return run_inbox_cli(args, authenticated=True, moniker=actor)
+
+
 # CLI subcommand -> handler. Mirrors the bank tool's dispatch dict.
 _HANDLERS = {
     "subscribe": message_subscribe,
@@ -887,6 +829,7 @@ _HANDLERS = {
     "mark_read": message_mark_read,
     "mark_delivered": message_mark_delivered,
     "watch": message_watch,
+    "inbox": message_inbox,
 }
 
 

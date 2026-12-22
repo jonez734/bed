@@ -1,6 +1,6 @@
 -- Read functions that the bed service role calls for message reads.
 --
--- bed holds no table privileges on the message tables. These functions are
+-- The bed service holds no table privileges on the message tables. These functions are
 -- owned by the install owner step and run with that owner's rights (SECURITY DEFINER). search_path
 -- is fixed so the caller cannot redirect the lookup. They are read-only.
 --
@@ -10,6 +10,9 @@
 -- Drop the pre-TTL overload. CREATE OR REPLACE does not remove it, and it
 -- would otherwise stay executable by bed without the max_age_days filter.
 DROP FUNCTION IF EXISTS engine.bed_list_pending_page(citext, int, timestamptz, bigint);
+-- PostgreSQL cannot CREATE OR REPLACE a table-returning function with a
+-- changed return shape; drop the TTL signature before adding reply metadata.
+DROP FUNCTION IF EXISTS engine.bed_list_pending_page(citext, int, timestamptz, bigint, int);
 
 CREATE OR REPLACE FUNCTION engine.bed_list_pending_page(
     recipient citext,
@@ -30,7 +33,9 @@ RETURNS TABLE (
     datestamp timestamptz,
     status text,
     datedelivered timestamptz,
-    dateread timestamptz
+    dateread timestamptz,
+    reply_required boolean,
+    reply_options jsonb
 )
 LANGUAGE sql
 STABLE
@@ -40,7 +45,8 @@ AS $$
     SELECT
         m.id, m.channel, m.sender_moniker, m.content, m.data,
         m.urgency, m.template, m.template_vars, m.datestamp,
-        r.status, r.datedelivered, r.dateread
+        r.status, r.datedelivered, r.dateread,
+        m.reply_required, m.reply_options
     FROM engine.__message m
     JOIN engine.__message_recipient r ON r.message_id = m.id
     WHERE r.recipient_moniker = recipient
@@ -69,7 +75,11 @@ REVOKE ALL ON FUNCTION engine.bed_list_pending_page(citext, int, timestamptz, bi
 REVOKE ALL ON FUNCTION engine.bed_count_unread(citext) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION engine.bed_list_pending_page(citext, int, timestamptz, bigint, int) TO bed;
+-- Grant directly to the production NOINHERIT login too; the role migration
+-- may have run before an install recreates this function.
+GRANT EXECUTE ON FUNCTION engine.bed_list_pending_page(citext, int, timestamptz, bigint, int) TO bed_zoid6;
 GRANT EXECUTE ON FUNCTION engine.bed_count_unread(citext) TO bed;
+GRANT EXECUTE ON FUNCTION engine.bed_count_unread(citext) TO bed_zoid6;
 -- The shell runs as the member's login role (member group) and shows its own unread count.
 -- The function filters by recipient, so each member sees only their own count.
 GRANT EXECUTE ON FUNCTION engine.bed_count_unread(citext) TO member;

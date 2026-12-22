@@ -30,14 +30,15 @@ def _ensure_bed_token_table(args, conn):
         f"{{var:labelcolor}}: ",
         end="",
     )
-    # Order matters: the token table, then its functions, then the message
-    # read functions, then the grants that revoke install-only rights from bed.
+    # Order matters: token and sysop functions, message read/send/commit
+    # functions, then service grants that revoke install-only rights from bed.
     for sqlfile in (
         "bed_token.sql",
         "bed_token_functions.sql",
         "bed_sysop_check.sql",
         "bed_message_read_functions.sql",
         "bed_message_send.sql",
+        "bed_message_commit.sql",
         "bed_group_functions.sql",
         "bed_bank_functions.sql",
         "bed_bank_op_functions.sql",

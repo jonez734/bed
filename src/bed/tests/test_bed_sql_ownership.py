@@ -18,6 +18,10 @@ def test_message_read_functions_live_in_bed():
     assert (BED_SQL / "bed_message_read_functions.sql").exists()
 
 
+def test_message_batch_functions_live_in_bed():
+    assert (BED_SQL / "bed_message_commit.sql").exists()
+
+
 def test_service_grants_live_in_bed():
     assert (BED_SQL / "bed_service_grants.sql").exists()
 
