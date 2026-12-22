@@ -1204,7 +1204,9 @@ class TestPidfileIntegration(unittest.IsolatedAsyncioTestCase):
         import shutil
         shutil.rmtree(self._tmp, ignore_errors=True)
 
-    async def _run_main_async_until_pidfile_then_cancel(self, pre_pidfile=None):
+    async def _run_main_async_until_pidfile_then_cancel(
+        self, pre_pidfile=None, loaded_config=None, startup_args=None
+    ):
         """Drive main_async in a task, wait for the pidfile to contain
         our pid (which distinguishes the file bed wrote from a
         pre-existing file the test wrote), then cancel the task.
@@ -1234,11 +1236,18 @@ class TestPidfileIntegration(unittest.IsolatedAsyncioTestCase):
             "--pidfile", self.pidfile_path,
             "--config", cfg_path,
         ]
+        loaded_config = {} if loaded_config is None else loaded_config
+
+        def fake_ensure_startup(args):
+            if startup_args is not None:
+                startup_args.append(args)
+            return True
+
         with (
             patch("sys.argv", argv),
-            patch.object(bed_main.config, "load_config", return_value={}),
+            patch.object(bed_main.config, "load_config", return_value=loaded_config),
             patch.object(bed_main, "load_router_class", return_value=MagicMock()),
-            patch.object(bed_main, "ensure_startup", return_value=True),
+            patch.object(bed_main, "ensure_startup", side_effect=fake_ensure_startup),
             patch.object(bed_main, "BED") as MockBED,
         ):
             async def fake_start():
@@ -1278,6 +1287,18 @@ class TestPidfileIntegration(unittest.IsolatedAsyncioTestCase):
             await task
         # After unwind, the finally block must have removed the file.
         self.assertFalse(os.path.exists(self.pidfile_path))
+
+    async def test_main_async_passes_bed_config_to_install_bootstrap(self):
+        loaded_config = {"postoffice": {"enabled": False, "required": False}}
+        startup_args = []
+        task = await self._run_main_async_until_pidfile_then_cancel(
+            loaded_config=loaded_config,
+            startup_args=startup_args,
+        )
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual(len(startup_args), 1)
+        self.assertEqual(startup_args[0].bed_config, loaded_config)
 
     async def test_main_async_refuses_live_pid_collision(self):
         """A pre-existing pidfile with a 'live' pid causes main_async to

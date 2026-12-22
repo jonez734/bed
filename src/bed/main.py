@@ -1697,6 +1697,9 @@ async def main_async() -> None:
             f"Failed to load config file {args.config_file}: {e}", level="error"
         )
         sys.exit(1)
+    # Pass the merged Bed configuration to bbsengine6's install bootstrap so
+    # optional project startup hooks honor their `enabled`/`required` flags.
+    args.bed_config = loaded_config
     _apply_bind_config(args, loaded_config)
     _apply_bind_list_config(args, loaded_config)
     _apply_bed_name_config(args, loaded_config)

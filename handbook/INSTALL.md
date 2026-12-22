@@ -246,6 +246,11 @@ journalctl -u bed --since "5 minutes ago" | grep -E "startup completed|startup_f
 `startup completed, <n> modules enabled` means the daemon started. A `startup_failed stage=...` line
 names the stage that failed (`database_bootstrap`, `router_load` or `bind`).
 
+Optional project startup hooks invoked during `bed --install` honor the loaded `bed.json` sections.
+For example, `postoffice.enabled: false` (the packaged default) skips the postoffice startup hook; it
+is not an install dependency. An enabled hook with `required: false` may fail with a warning and
+startup continues, while `required: true` makes the failure fatal.
+
 To check the origin fields and the group (replace `<unit>`):
 
 ```
