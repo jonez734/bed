@@ -224,7 +224,7 @@ bed logs these lines with `logentry()`:
 | Line | When |
 |------|------|
 | `startup completed, <n> modules enabled` | the daemon started and its services are registered |
-| `startup_failed stage=<stage> ...` (error) | a startup failure, with the stage that failed (`database_bootstrap`, `router_load`, `bind`) and the concrete values |
+| `startup_failed stage=<stage> ...` (error) | a startup failure, with the stage that failed (`database_readiness`, `database_bootstrap`, `router_load`, `bind`) and the concrete values |
 
 Read them with `journalctl -u bed` when the system log is the journal, or
 through the syslog file your host uses.
@@ -459,7 +459,7 @@ bed/
 │   │   └── sql/bed_token.sql   hashed DB token-store schema (bed --install)
 │   ├── _version.py         auto-stamped by `make version`
 │   ├── main.py             BED daemon entry point
-│   ├── startup.py          database bootstrap (bbsengine6 startup + bed role)
+│   ├── startup.py          read-only runtime check; explicit install bootstraps bbsengine6 + bed role
 │   ├── lib.py              argparse
 │   ├── config.py           bed.json loader
 │   └── defaultrouter.py    DefaultRouter stub
@@ -496,7 +496,7 @@ bed/
 | Script         | Module                  | Purpose | Spec |
 |----------------|-------------------------|---------|------|
 | `bed`          | `bed.main:main`         | the WebSocket daemon | `SPEC.md` |
-| `bed-startup`  | `bed.startup:main`      | standalone database bootstrap | `SPEC.md` |
+| `bed-startup`  | `bed.startup:main`      | database readiness by default; `--install` opts into owner bootstrap | `SPEC.md` |
 | `auth`         | `bed.tools.auth:main`   | standalone auth CLI (login, reconnect, refresh, revoke) | `specs/auth.md` |
 | `bank`         | `bed.tools.bank:main`   | standalone bank CLI (balance, add, remove, history, transfer) | `specs/bank.md` |
 | `message`      | `bed.tools.message:main` | message operations plus `message inbox` (shared with Lettered Olive) | `specs/message.md` |

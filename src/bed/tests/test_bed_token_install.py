@@ -35,8 +35,15 @@ def test_install_loads_bed_token_schema():
 def test_install_branch_calls_token_schema_after_role_setup():
     startup = importlib.import_module("bed.startup")
     src = inspect.getsource(startup.ensure_startup)
-    install_branch = src[src.index("startuplib.runmodule(args, \"main\")"):]
+    install_branch = src[src.index("_run_bbsengine_bootstrap(args)"):]
     assert install_branch.index("_ensure_bed_role") < install_branch.index("_ensure_bed_token_table")
+
+
+def test_install_bootstrap_uses_bbsengine6_module_run():
+    startup = importlib.import_module("bed.startup")
+    src = inspect.getsource(startup._run_bbsengine_bootstrap)
+    assert "bbs_module.run(args, \"bbsengine6.startup\", bootstrap=True)" in src
+    assert "importlib" not in src
 
 
 def test_runtime_path_does_not_create_token_table():

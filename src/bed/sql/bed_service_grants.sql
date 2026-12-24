@@ -5,6 +5,11 @@
 -- it must not act as other roles.
 GRANT SELECT ON engine.pgrole TO bed;
 
+-- The shared password verifier reads the member moniker and stored hash
+-- from engine.member. Keep the grant column-scoped; Bed must not receive
+-- broad member-table access or membership in the member role.
+GRANT SELECT (moniker, password) ON engine.member TO bed;
+
 -- Install-only privileges. The service does not run DDL: bed --install runs
 -- as the owner, so bed needs neither REFERENCES on the member table nor
 -- CREATE on the database at runtime.

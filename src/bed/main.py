@@ -176,8 +176,9 @@ def _close_startup_log() -> None:
 def _log_startup_failure(reason: str, *, stage: str, **details) -> None:
     """Write one specific startup-failure line to the bed log.
 
-    ``stage`` names the phase that failed (database_bootstrap, router_load, bind,
-    server_start); ``details`` are the concrete values (host, router, bind, ...).
+    ``stage`` names the phase that failed (database_readiness,
+    database_bootstrap, router_load, bind, server_start); ``details`` are the
+    concrete values (host, router, bind, ...).
     Never raises: logging must not turn a failed startup into a different crash.
     """
     try:
@@ -1751,13 +1752,13 @@ async def main_async() -> None:
 
     if not ensure_startup(args):
         io.echo(
-            "Startup failed: database bootstrap incomplete. "
+            "Startup failed: database install is missing or unreachable. "
             "Ensure PostgreSQL is running and credentials are correct.",
             level="error",
         )
         _log_startup_failure(
-            "database bootstrap incomplete (ensure_startup returned false)",
-            stage="database_bootstrap",
+            "database install missing or unreachable (ensure_startup returned false)",
+            stage="database_readiness",
             databasehost=getattr(args, "databasehost", None),
             databasename=getattr(args, "databasename", None),
             databaseuser=getattr(args, "databaseuser", None),

@@ -32,3 +32,24 @@ def test_no_membership_grant_to_bed():
 
 def test_no_grant_of_jam_to_bed():
     assert not any(re.search(r"\bjam\b", s) and "TO bed" in s for s in _statements())
+
+
+def test_bed_gets_only_member_identity_and_password_hash_columns():
+    grants = [
+        stmt
+        for stmt in _statements()
+        if re.search(r"\bTO\s+bed\b", stmt, re.IGNORECASE)
+    ]
+    assert any(
+        re.fullmatch(
+            r"GRANT\s+SELECT\s*\(\s*moniker\s*,\s*password\s*\)\s+"
+            r"ON\s+engine\.member\s+TO\s+bed",
+            stmt,
+            re.IGNORECASE,
+        )
+        for stmt in grants
+    )
+    assert not any(
+        re.search(r"GRANT\s+SELECT\s+ON\s+engine\.member\s+TO\s+bed\b", stmt, re.IGNORECASE)
+        for stmt in grants
+    )

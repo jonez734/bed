@@ -6,6 +6,8 @@ per install by the owner, runs the full bootstrap.
 """
 
 import argparse
+from contextlib import nullcontext
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import bed.startup as bedstartup
@@ -39,7 +41,7 @@ def test_runtime_does_not_run_bootstrap():
 
 def test_install_runs_full_bootstrap():
     args = _args(install=True)
-    with patch.object(bedstartup.startuplib, "runmodule", return_value=True) as bootstrap, \
+    with patch("bbsengine6.module.run", return_value=True) as bootstrap, \
          patch.object(bedstartup.database, "getpool") as getpool, \
          patch.object(bedstartup.database, "connect") as connect, \
          patch.object(bedstartup, "_ensure_bed_role", return_value=True), \
@@ -48,7 +50,7 @@ def test_install_runs_full_bootstrap():
          patch.object(bedstartup, "verify_install") as verify:
         connect.return_value.__enter__.return_value = MagicMock()
         assert bedstartup.ensure_startup(args) is True
-    bootstrap.assert_called_once()
+    bootstrap.assert_called_once_with(args, "bbsengine6.startup", bootstrap=True)
     verify.assert_not_called()
 
 
@@ -72,9 +74,27 @@ def test_verify_install_false_when_engine_schema_missing():
         assert bedstartup.verify_install(args) is False
 
 
+def test_report_bed_status_returns_false_for_missing_objects():
+    args = _args(install=False)
+    pool = object()
+    conn = object()
+    missing = SimpleNamespace(label=lambda: "table engine.__bed_token")
+    manifest = SimpleNamespace(objects=[object()])
+    report = SimpleNamespace(status="partial", present=[], missing=[missing])
+    resource = MagicMock()
+    resource.joinpath.return_value.read_text.return_value = "{}"
+
+    with patch("importlib.resources.files", return_value=resource), \
+         patch("bbsengine6.backend.objects.load_manifest", return_value=manifest), \
+         patch("bbsengine6.backend.objects.check_objects", return_value=report), \
+         patch.object(bedstartup.database, "getpool", return_value=pool), \
+         patch.object(bedstartup.database, "connect", return_value=nullcontext(conn)), \
+         patch.object(bedstartup.io, "echo"):
+        assert bedstartup._report_bed_status(args) is False
+
+
 def test_install_registers_the_bootstrap_module_before_running_it():
-    """require_registration is true by default, and bbsengine6 refuses a module that is not registered. The install branch
-    must register the bootstrap module ('main') first, or `bed --install` never reaches bbsengine6 startup."""
+    """The Bed installer registers the bootstrap API before module.run()."""
     from bbsengine6 import module as bbs_module
 
     bbs_module.set_require_registration(True)
@@ -82,13 +102,15 @@ def test_install_registers_the_bootstrap_module_before_running_it():
         args = _args(install=True)
         checked = []
 
-        def fake_runmodule(a, name, **kw):
-            checked.append((name, bbs_module.is_module_registered(name)))
+        def fake_run(a, name, **kw):
+            checked.append(
+                (name, bbs_module.is_module_registered(name), kw.get("bootstrap"))
+            )
             return False  # stop after the registration check; the bootstrap itself is not under test
 
-        with patch.object(bedstartup.startuplib, "runmodule", side_effect=fake_runmodule):
+        with patch.object(bbs_module, "run", side_effect=fake_run):
             bedstartup.ensure_startup(args)
-        assert checked[0] == ("main", True)
+        assert checked[0] == ("bbsengine6.startup", True, True)
     finally:
         bbs_module.set_require_registration(True)
 
@@ -101,7 +123,7 @@ def test_the_bootstrap_stages_are_registered_for_the_install_run():
     bbs_module.set_require_registration(True)
     try:
         args = _args(install=True)
-        with patch.object(bedstartup.startuplib, "runmodule", return_value=False):
+        with patch.object(bbs_module, "run", return_value=False):
             bedstartup.ensure_startup(args)
         for name in ("stage_zero", "stage_one"):
             assert bbs_module.is_module_registered(name), name
@@ -117,7 +139,7 @@ def test_every_bootstrap_sub_check_is_registered_for_the_install_run():
     bbs_module.set_require_registration(True)
     try:
         args = _args(install=True)
-        with patch.object(bedstartup.startuplib, "runmodule", return_value=False):
+        with patch.object(bbs_module, "run", return_value=False):
             bedstartup.ensure_startup(args)
         from bbsengine6.backend import stage_one, stage_zero
         for name in (

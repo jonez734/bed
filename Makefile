@@ -433,6 +433,8 @@ else
 			echo "bed deploy: installed $$f differs from wheel contents" >&2; exit 1; \
 		fi; \
 	done < "$$verify/files"; \
+	$(VENV_DIR)/bin/python -c 'from bed.util import authenticate; assert callable(authenticate)' || { \
+		echo "bed deploy: installed Bed wheel does not provide bed.util.authenticate" >&2; exit 1; }; \
 	echo "bed $$want installed and verified in $(VENV_DIR)"
 endif
 	-rm -rf $(WHEEL_DIR)

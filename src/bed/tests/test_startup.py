@@ -103,15 +103,14 @@ class TestBedStartupMain(unittest.IsolatedAsyncioTestCase):
     """Test bed.startup.main end-to-end with mocked DB."""
 
     @patch("bed.startup.database")
-    @patch("bed.startup.startuplib")
+    @patch("bed.startup._run_bbsengine_bootstrap", return_value=True)
     def test_main_runs_bbsengine6_startup_then_bed_role(
-        self, mock_startuplib, mock_db
+        self, mock_bootstrap, mock_db
     ):
         """main() calls bbsengine6 startup, then ensures the bed role.
         bed does not run casino's setup."""
         from bed.startup import main, BED_ROLE
 
-        mock_startuplib.runmodule.return_value = True
         # bed_obj is tested on its own (test_bed_obj_role.py); stub it here.
         obj_patch = patch("bed.startup._ensure_owner_obj_role", return_value=True)
         obj_patch.start()
@@ -119,7 +118,6 @@ class TestBedStartupMain(unittest.IsolatedAsyncioTestCase):
         status_patch = patch("bed.startup._report_bed_status", return_value=True)
         status_patch.start()
         self.addCleanup(status_patch.stop)
-        mock_startuplib.buildargs.return_value = MagicMock()
 
         mock_pool = MagicMock()
         mock_db.getpool.return_value = mock_pool
@@ -139,18 +137,15 @@ class TestBedStartupMain(unittest.IsolatedAsyncioTestCase):
         result = main(args)
 
         self.assertTrue(result)
-        mock_startuplib.runmodule.assert_called_once_with(args, "main")
+        mock_bootstrap.assert_called_once_with(args)
         mock_db.rolexists.assert_called_with(args, BED_ROLE, conn=mock_conn)
         mock_conn.commit.assert_called_once()
 
     @patch("bed.startup.database")
-    @patch("bed.startup.startuplib")
-    def test_main_returns_false_when_startup_fails(self, mock_startuplib, mock_db):
+    @patch("bed.startup._run_bbsengine_bootstrap", return_value=False)
+    def test_main_returns_false_when_startup_fails(self, mock_bootstrap, mock_db):
         """main() returns False when bbsengine6 startup fails."""
         from bed.startup import main
-
-        mock_startuplib.runmodule.return_value = False
-        mock_startuplib.buildargs.return_value = MagicMock()
 
         args = MagicMock()
         result = main(args)
@@ -159,13 +154,10 @@ class TestBedStartupMain(unittest.IsolatedAsyncioTestCase):
         mock_db.getpool.assert_not_called()
 
     @patch("bed.startup.database")
-    @patch("bed.startup.startuplib")
-    def test_main_rolls_back_on_role_failure(self, mock_startuplib, mock_db):
+    @patch("bed.startup._run_bbsengine_bootstrap", return_value=True)
+    def test_main_rolls_back_on_role_failure(self, mock_bootstrap, mock_db):
         """main() rolls back when bed role creation fails."""
         from bed.startup import main
-
-        mock_startuplib.runmodule.return_value = True
-        mock_startuplib.buildargs.return_value = MagicMock()
 
         mock_pool = MagicMock()
         mock_db.getpool.return_value = mock_pool

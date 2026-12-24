@@ -17,7 +17,7 @@ BED_JSON = Path(__file__).resolve().parents[1] / "data" / "bed.json"
 class TestShippedAuthenticate(unittest.TestCase):
     def test_bed_json_names_an_authenticate_callable(self):
         auth = json.loads(BED_JSON.read_text(encoding="utf-8"))["auth"]
-        self.assertEqual(auth.get("authenticate"), "bed.tools.authenticate:authenticate")
+        self.assertEqual(auth.get("authenticate"), "bed.util:authenticate")
 
     def test_the_shipped_callable_matches_the_contract(self):
         spec = json.loads(BED_JSON.read_text(encoding="utf-8"))["auth"]["authenticate"]
@@ -34,7 +34,7 @@ class TestAuthenticateAcceptsExtraOptions(unittest.TestCase):
 
     def test_authenticate_accepts_an_unknown_keyword(self):
         import inspect
-        from bed.tools.authenticate import authenticate
+        from bed.util import authenticate
 
         self.assertTrue(
             any(p.kind is inspect.Parameter.VAR_KEYWORD for p in inspect.signature(authenticate).parameters.values()),

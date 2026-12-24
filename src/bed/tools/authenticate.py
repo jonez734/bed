@@ -150,6 +150,7 @@ def signin_form(*, title: str = "login"):
 
 def authenticate_status(*, directory: str, title: str = "login", header: Optional[str] = None, fd: int = 0,
                         store_token: bool = True, moniker: str = "", debug: bool = False,
+                        bed_args: Any = None,
                         **kwargs) -> tuple[str, str, str]:
     """Prompt, log in, and (when ``store_token``) store the token. Returns ``(status, token, moniker)``.
 
@@ -170,7 +171,10 @@ def authenticate_status(*, directory: str, title: str = "login", header: Optiona
     prompt = _presentation()
     name, password = prompt(title=title, header=header) if not moniker else (
         moniker, prompt(title=title, header=header)[1])
-    status, token, logged_in = _login(name, password)
+    if bed_args is None:
+        status, token, logged_in = _login(name, password)
+    else:
+        status, token, logged_in = _login(name, password, args=bed_args)
     if status != ErrorCode.OK.value or not token:
         return (status if status != ErrorCode.OK.value else "invalid_credentials"), "", logged_in
     if store_token:
@@ -225,15 +229,51 @@ def stored_session_token(*, directory: str, fd: int = 0) -> Optional[tuple[str, 
     return moniker, token
 
 
+def authenticate_session(
+    *,
+    directory: Optional[str] = None,
+    title: str = "login",
+    header: Optional[str] = None,
+    fd: int = 0,
+    store_token: bool = True,
+    moniker: str = "",
+    debug: bool = False,
+    token_file: Optional[str] = None,
+    account: Optional[str] = None,
+    bed_args: Any = None,
+) -> tuple[str, str, str]:
+    """Compatibility shim; shared session authentication lives in ``bed.util``."""
+    warnings.warn(
+        "bed.tools.authenticate_session is deprecated; use bed.util.authenticate",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    from bed.util import authenticate
+
+    return authenticate(
+        directory=directory,
+        title=title,
+        header=header,
+        fd=fd,
+        store_token=store_token,
+        moniker=moniker,
+        debug=debug,
+        token_file=token_file,
+        account=account,
+        bed_args=bed_args,
+    )
+
+
 def authenticate(*, directory: str, title: str = "login", header: Optional[str] = None, fd: int = 0,
-                 store_token: bool = True, moniker: str = "", debug: bool = False, **kwargs) -> tuple[str, str]:
+                 store_token: bool = True, moniker: str = "", debug: bool = False,
+                 bed_args: Any = None, **kwargs) -> tuple[str, str]:
     """Prompt, log in, and (when ``store_token``) store the token. Returns ``(moniker, token)``; token is "" on refusal.
 
     The same login as :func:`authenticate_status`, for callers that do not need the refusal reason.
     """
     _status, token, logged_in = authenticate_status(
         directory=directory, title=title, header=header, fd=fd, store_token=store_token,
-        moniker=moniker, debug=debug, **kwargs)
+        moniker=moniker, debug=debug, bed_args=bed_args, **kwargs)
     return logged_in, token
 
 

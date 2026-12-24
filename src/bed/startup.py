@@ -1,11 +1,9 @@
-"""
-BED startup: run bbsengine6 startup then ensure the bed role exists.
+"""Bed's explicit install bootstrap and read-only runtime verification.
 
-This module is the entry point for ``python -m bed.startup``.  It first
-delegates to bbsengine6.startup (which creates the database, core roles,
-schema, functions, etc.) and then creates the ``bed`` PostgreSQL role
-with LOGIN if it does not already exist, granting it USAGE on the
-``engine`` schema.
+The ordinary Bed service path only verifies that the target database and
+engine schema are present. The explicit ``bed --install`` path delegates to
+bbsengine6's bootstrap, then creates the ``bed`` PostgreSQL role and grants it
+the required schema access.
 """
 
 import sys
@@ -189,43 +187,10 @@ def ensure_startup(args):
         )
         return False
 
-    # require_registration (on by default) makes bbsengine6 refuse a module that has not called register(). The bootstrap
-    # module is ours to register for this run, so register it before running it. The check stays on for everything else.
-    from bbsengine6 import module as bbs_module
-    import importlib
-    bootstrap_main = importlib.import_module("bbsengine6.startup.main")
-
-    bbs_module.register("main", "bbsengine6.startup.main", "install", {
-        "init": bootstrap_main.init,
-        "access": bootstrap_main.access,
-        "buildargs": bootstrap_main.buildargs,
-        "main": bootstrap_main.main,
-    })
-    # bbsengine6's startup runs its stages from bbsengine6.backend, and each stage runs its sub-checks the same way. Every
-    # one is checked through module.check, so each must be registered. Registering them here is the whole fix.
-    import importlib
-    bootstrap_checks = (
-        "stage_zero", "stage_one",
-        # stage_zero's sub-checks
-        "checkcreatedb", "checkdatabase", "checkextensions", "checkroles", "checkzoid6role",
-        "checkfunctions", "checkzoid6owner", "checksuperuser", "checkwebserverrole",
-        # stage_one's sub-checks
-        "checkbank", "checkchannel", "checkclasses", "checkengine", "checkmemberflag",
-        "checkmember_moniker_format", "checkmessage", "checkpasswordformat",
-    )
-    for name in bootstrap_checks:
-        mod = importlib.import_module(f"bbsengine6.backend.{name}")
-        api = {
-            "init": getattr(mod, "init", lambda *a, **k: True),
-            "access": getattr(mod, "access", lambda *a, **k: True),
-            "buildargs": getattr(mod, "buildargs", lambda *a, **k: None),
-            "main": mod.main,
-        }
-        # Stages are looked up by their bare name (runstage); sub-checks by their full backend path (stage_zero's loop).
-        bbs_module.register(name, f"bbsengine6.backend.{name}", "install", api)
-        bbs_module.register(f"bbsengine6.backend.{name}", f"bbsengine6.backend.{name}", "install", api)
+    # Register the fixed bootstrap steps through bbsengine6's module API;
+    # only that dispatcher owns module loading and callback validation.
     try:
-        result = startuplib.runmodule(args, "main")
+        result = _run_bbsengine_bootstrap(args)
     except (
         ConnectionError,
         TimeoutError,
@@ -238,7 +203,7 @@ def ensure_startup(args):
         )
         return False
     if result is not True:
-        io.echo("bbsengine6 startup failed, skipping bed role setup", level="error")
+        io.echo("bbsengine6 bootstrap failed, skipping Bed role setup", level="error")
         return False
 
     try:
@@ -318,6 +283,62 @@ def _report_bed_status(args) -> bool:
     for obj in report.missing:
         io.echo(f"  missing: {obj.label()}", level="error")
     return False
+
+
+_BOOTSTRAP_CHECKS = (
+    "stage_zero",
+    "stage_one",
+    # stage_zero's sub-checks
+    "checkcreatedb",
+    "checkdatabase",
+    "checkextensions",
+    "checkroles",
+    "checkzoid6role",
+    "checkfunctions",
+    "checkzoid6owner",
+    "checksuperuser",
+    "checkwebserverrole",
+    # stage_one's sub-checks
+    "checkbank",
+    "checkchannel",
+    "checkclasses",
+    "checkengine",
+    "checkmemberflag",
+    "checkmember_moniker_format",
+    "checkmessage",
+    "checkpasswordformat",
+)
+
+
+def _register_bbs_bootstrap_modules(bbs_module) -> None:
+    """Register the bootstrap API and its fixed stage set via module.run's registry."""
+    bbs_module.register_steps("bbsengine6.startup", ("main",), "install")
+    startup_path = "bbsengine6.startup.main"
+    startup_api = {
+        name: bbs_module.get_module_api(startup_path, name)
+        for name in ("init", "access", "buildargs", "main")
+    }
+    bbs_module.register("main", startup_path, "install", startup_api)
+    bbs_module.register("bbsengine6.startup", startup_path, "install", startup_api)
+
+    bbs_module.register_steps("bbsengine6.backend", _BOOTSTRAP_CHECKS, "install")
+    for name in _BOOTSTRAP_CHECKS:
+        module_path = f"bbsengine6.backend.{name}"
+        api = {
+            callback: bbs_module.get_module_api(module_path, callback)
+            for callback in ("init", "access", "buildargs", "main")
+        }
+        # Stage runners use bare stage names; checks use the fully qualified
+        # backend path. Both aliases resolve through bbsengine6.module.run().
+        bbs_module.register(name, module_path, "install", api)
+
+
+def _run_bbsengine_bootstrap(args):
+    """Run the owner-only BBS Engine bootstrap through its module dispatcher."""
+    from bbsengine6 import module as bbs_module
+
+    _register_bbs_bootstrap_modules(bbs_module)
+    return bbs_module.run(args, "bbsengine6.startup", bootstrap=True)
 
 
 def main(args=None):

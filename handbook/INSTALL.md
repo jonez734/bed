@@ -196,7 +196,7 @@ The daemon connects to PostgreSQL. The default login is `bed`, which is the roll
 **Bootstrap the database** (operator, after the venv exists):
 
 ```
-/home/bed/venv/bin/bed-startup
+/home/bed/venv/bin/bed --install
 ```
 
 `make -C bed setup-db` runs the same command from the active venv.
@@ -244,7 +244,8 @@ journalctl -u bed --since "5 minutes ago" | grep -E "startup completed|startup_f
 ```
 
 `startup completed, <n> modules enabled` means the daemon started. A `startup_failed stage=...` line
-names the stage that failed (`database_bootstrap`, `router_load` or `bind`).
+names the stage that failed (`database_readiness`, `database_bootstrap`,
+`router_load` or `bind`).
 
 Optional project startup hooks invoked during `bed --install` honor the loaded `bed.json` sections.
 For example, `postoffice.enabled: false` (the packaged default) skips the postoffice startup hook; it

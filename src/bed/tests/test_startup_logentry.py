@@ -100,6 +100,10 @@ def test_bind_summary_names_each_address(main_mod, binds, expected):
 @pytest.mark.unit
 def test_each_failure_site_logs_its_stage():
     # Every startup failure exit names its stage, so the log says which step failed.
-    for stage in ("database_bootstrap", "router_load", "bind"):
+    for stage in (
+        "database_readiness",
+        "router_load",
+        "bind",
+    ):
         assert f'stage="{stage}"' in MAIN_SRC, stage
     assert MAIN_SRC.count("_log_startup_failure(") >= 4  # the helper def plus three call sites
