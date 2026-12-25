@@ -67,14 +67,6 @@ def token_directory(args=None) -> str:
     return os.path.dirname(_token.default_token_path())
 
 
-def _wire_login_client(args=None):
-    """The client that logs in with the running bed, the same one ``bed auth login`` uses."""
-    from bed.client.authservice import BedAuthServiceClient
-    from bed.client.singleton import get_bed_connection
-
-    return BedAuthServiceClient(get_bed_connection(args if args is not None else _default_bed_args()))
-
-
 def _default_bed_args():
     """The bed endpoint for a front end: the defaults ``bed auth login`` uses (host, port, path, timeouts)."""
     import argparse
@@ -89,10 +81,10 @@ def _login(moniker: str, password: str, args=None) -> tuple[str, str, str]:
     The password is checked by the daemon, which holds the member store. A front end never checks it locally, so it
     needs no database configuration of its own. The status is "ok" or the refusal code bed returned.
     """
-    import asyncio
+    from bed.tools.auth import login_with_credentials
 
-    svc = _wire_login_client(args)
-    reply = asyncio.run(svc.login(moniker, password))
+    endpoint = args if args is not None else _default_bed_args()
+    reply = login_with_credentials(endpoint, moniker, password)
     if not reply.get("ok"):
         return str(reply.get("code") or "invalid_credentials"), "", moniker
     token = str(reply.get("token") or "")

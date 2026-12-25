@@ -8,12 +8,9 @@ from bbsengine6 import io
 
 
 def _reconnect_stored_token(token: str, bed_args: Any) -> dict:
-    import asyncio
+    from bed.tools.auth import reconnect_with_token
 
-    from bed.client.authservice import BedAuthServiceClient
-    from bed.client.singleton import get_bed_connection
-
-    return asyncio.run(BedAuthServiceClient(get_bed_connection(bed_args)).reconnect(token))
+    return reconnect_with_token(bed_args, token)
 
 
 def authenticate(

@@ -5,11 +5,13 @@ call raises, and the close runs on the same loop as the call.
 """
 
 import asyncio
-from unittest.mock import MagicMock
+from argparse import Namespace
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from bed.client.connection import BedConnection, run_with_connection
+from bed.client import singleton
 
 
 class FakeWS:
@@ -91,3 +93,20 @@ def test_no_task_is_left_running_after_the_call():
     run_with_connection(c, call)
     loop = seen["loop"]
     assert loop.is_closed(), "the loop used for the call must be closed"
+
+
+@pytest.mark.unit
+def test_one_shot_run_evicts_cached_connection_for_next_event_loop():
+    args = Namespace(bed_host="localhost", bed_port=8765, bed_path="/")
+    first = BedConnection(args)
+    first._ws = FakeWS()
+    second = BedConnection(args)
+
+    with patch.object(singleton, "BedConnection", side_effect=[first, second]):
+        assert singleton.get_bed_connection(args) is first
+        run_with_connection(first, lambda: _async_value("done"))
+        assert singleton.get_bed_connection(args) is second
+
+
+async def _async_value(value):
+    return value

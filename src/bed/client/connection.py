@@ -486,4 +486,12 @@ def run_with_connection(connection: "BedConnection", factory: Any) -> Any:
         async with connection:
             return await factory()
 
-    return asyncio.run(_run())
+    try:
+        return asyncio.run(_run())
+    finally:
+        # A BedConnection owns asyncio locks/tasks as well as a websocket.
+        # Even after aclose(), those primitives may remain bound to the loop
+        # that just ended; never hand that object to a later asyncio.run().
+        from bed.client.singleton import forget_bed_connection
+
+        forget_bed_connection(connection)

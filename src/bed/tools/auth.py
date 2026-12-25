@@ -146,6 +146,20 @@ def _auth_service(args: Any) -> BedAuthServiceClient:
     return BedAuthServiceClient(get_bed_connection(args))
 
 
+def login_with_credentials(args: Any, moniker: str, password: str) -> dict:
+    """Run one password login through the shared BedAuthServiceClient path."""
+    svc = _auth_service(args)
+    return run_with_connection(
+        svc._conn, lambda: svc.login(moniker, password)
+    )
+
+
+def reconnect_with_token(args: Any, token: str) -> dict:
+    """Run one token reconnect through the shared BedAuthServiceClient path."""
+    svc = _auth_service(args)
+    return run_with_connection(svc._conn, lambda: svc.reconnect(token))
+
+
 def _render_soft_failure(reply: dict) -> None:
     """Print a one-line error from a soft-failure reply dict."""
     code = reply.get("code") or "unknown"
@@ -293,8 +307,7 @@ def auth_login(args) -> bool:
         moniker, password = _collect_credentials(args)
     except RuntimeError:
         return False
-    svc = _auth_service(args)
-    reply = run_with_connection(svc._conn, lambda: svc.login(moniker, password))
+    reply = login_with_credentials(args, moniker, password)
     if not reply.get("ok"):
         _render_soft_failure(reply)
         return False
@@ -309,8 +322,7 @@ def auth_reconnect(args) -> bool:
     if not token:
         io.echo("missing_token: token is required", level="error")
         return False
-    svc = _auth_service(args)
-    reply = run_with_connection(svc._conn, lambda: svc.reconnect(token))
+    reply = reconnect_with_token(args, token)
     if not reply.get("ok"):
         _render_soft_failure(reply)
         return False
